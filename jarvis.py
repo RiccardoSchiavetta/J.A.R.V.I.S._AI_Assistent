@@ -218,7 +218,8 @@ body.parla .a2 { animation-duration: 4s; }
 }
 #titolo { grid-column: 1 / span 2; grid-row: 1; text-align: center; font-size: min(2.8vw, 5vh); font-weight: bold; letter-spacing: .5em; padding: 0 0 1.2vh .5em; line-height: 1; border-bottom: 1px solid var(--linea); text-shadow: 0 0 16px rgba(0,229,255,.7); }
 #sx { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; justify-content: space-between; gap: 2vh; min-width: 0; }
-#dx { grid-column: 2; grid-row: 2; overflow: hidden; min-width: 0; display: flex; flex-direction: column; }
+#dx { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 2vh; }
+#eventi-box { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 #eventi { flex: 1; min-height: 0; overflow: hidden; }
 #barra { grid-column: 1 / span 2; grid-row: 3; }
 .pannello { border: 1px solid var(--linea); border-radius: 12px; padding: 2vh 1.6vw; background: rgba(0,0,0,.6); }
@@ -269,17 +270,35 @@ body.parla .a2 { animation-duration: 4s; }
 #barra-hint { position: absolute; right: 0; top: 1.6vh; font-size: min(1.4vw, 2.5vh); letter-spacing: 3px; opacity: .45; }
 #barra.toccato { background: rgba(51,255,119,.14); }
 #barra.toccato #status { color: #33ff77 !important; }
-#player { display: none; border-bottom: 1px solid var(--linea); padding-bottom: 1.4vh; margin-bottom: 1.4vh; }
-#pl-info { display: flex; gap: 1.2vw; align-items: baseline; font-size: min(1.9vw, 3.4vh); min-width: 0; }
-#pl-stato { flex: 0 0 auto; letter-spacing: 3px; opacity: .65; font-size: .8em; }
-#pl-titolo { flex: 1; min-width: 0; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#pl-controlli { display: flex; align-items: center; gap: 1.1vw; margin-top: 1vh; }
-#player button { width: min(5.6vh, 4vw); height: min(5.6vh, 4vw); min-width: 42px; min-height: 42px; display: flex; align-items: center; justify-content: center;
-    background: transparent; color: var(--c); border: 1px solid var(--linea); border-radius: 10px; padding: 0; }
-#player button:active { background: rgba(0,229,255,.22); }
-#player button svg { width: 58%; height: 58%; fill: currentColor; }
+#player { display: none; flex: 0 0 auto; padding: 1.8vh 1.6vw; border-color: rgba(0,229,255,.6);
+    background: linear-gradient(180deg, rgba(0,229,255,.15), rgba(0,0,0,.7)); box-shadow: 0 0 24px rgba(0,229,255,.15); }
+#pl-corpo { display: flex; align-items: center; gap: 1.6vw; }
+#pl-eq { flex: 0 0 auto; box-sizing: border-box; width: min(10vh, 7.5vw); height: min(10vh, 7.5vw); border: 1px solid var(--linea); border-radius: 14px;
+    background: rgba(0,229,255,.07); display: flex; align-items: flex-end; justify-content: center; gap: .8vh; padding: 1.5vh 1.3vh; }
+#pl-eq span { flex: 1; height: 100%; background: var(--c); border-radius: 3px; transform-origin: bottom; animation: eq 1s ease-in-out infinite; box-shadow: 0 0 8px rgba(0,229,255,.7); }
+#pl-eq span:nth-child(1) { animation-duration: .9s; } #pl-eq span:nth-child(2) { animation-duration: 1.3s; } #pl-eq span:nth-child(3) { animation-duration: .7s; }
+#pl-eq span:nth-child(4) { animation-duration: 1.1s; } #pl-eq span:nth-child(5) { animation-duration: 1.5s; }
+#pl-eq.in-pausa span { animation: none; transform: scaleY(.22); }
+@keyframes eq { 0%, 100% { transform: scaleY(.22); } 50% { transform: scaleY(1); } }
+#pl-testi { flex: 1; min-width: 0; }
+#pl-stato { font-size: min(1.4vw, 2.5vh); letter-spacing: 4px; opacity: .65; }
+#pl-titolo { font-size: min(2.6vw, 4.8vh); font-weight: bold; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pl-artista { font-size: min(1.8vw, 3.2vh); opacity: .85; min-height: 1.2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pl-progresso { display: flex; align-items: center; gap: 1.2vw; margin-top: 1.6vh; font-size: min(1.6vw, 2.8vh); opacity: .85; }
+#pl-progresso span { min-width: 3.2em; }
+#pl-progresso .t-sx { text-align: right; }
+#pl-barra { flex: 1; height: min(.9vh, 8px); min-height: 6px; background: rgba(0,229,255,.18); border-radius: 6px; overflow: hidden; }
+#pl-riempi { height: 100%; width: 0; background: var(--c); border-radius: 6px; box-shadow: 0 0 8px var(--c); transition: width 1s linear; }
+#pl-controlli { display: flex; align-items: center; gap: 1.2vw; margin-top: 1.6vh; }
+#player button { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: min(6vh, 4.4vw); height: min(6vh, 4.4vw); min-width: 44px; min-height: 44px;
+    background: rgba(0,229,255,.07); color: var(--c); border: 1px solid var(--linea); border-radius: 12px; padding: 0; }
+#player button:active { background: rgba(0,229,255,.28); }
+#player button svg { width: 56%; height: 56%; fill: currentColor; }
+#player button.grande { width: min(8.2vh, 6vw); height: min(8.2vh, 6vw); min-width: 58px; min-height: 58px; border-radius: 50%; background: var(--c); color: #000; border-color: var(--c); box-shadow: 0 0 16px rgba(0,229,255,.5); }
 #pl-controlli .pl-sep { flex: 1; }
-#pl-vol { min-width: 3.4em; text-align: center; font-size: min(1.8vw, 3.2vh); }
+#pl-volbarra { width: min(9vw, 170px); height: min(.9vh, 8px); min-height: 6px; background: rgba(0,229,255,.18); border-radius: 6px; overflow: hidden; }
+#pl-volriempi { height: 100%; width: 0; background: var(--c); transition: width .3s; }
+#pl-vol { min-width: 3.4em; text-align: center; font-size: min(1.6vw, 2.8vh); }
 #squillo { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; background: rgba(0,0,0,.88);
     flex-direction: column; align-items: center; justify-content: center; gap: 5vh; text-align: center; }
 #sq-titolo { font-size: min(7vw, 13vh); font-weight: bold; color: var(--warn); text-shadow: 0 0 24px rgba(255,214,51,.6); animation: pulse 1s infinite; }
@@ -291,7 +310,7 @@ body.notte #titolo, body.notte #dx, body.notte #barra, body.notte #reactor, body
 body.notte #app { display: flex; align-items: center; justify-content: center; }
 body.notte #sx { align-items: center; justify-content: center; }
 body.notte #clock { opacity: .35; }
-#riposo-label { display: none; text-align: center; font-size: min(2vw, 3.6vh); letter-spacing: .6em; padding-left: .6em; opacity: .35; margin-top: 1vh; }
+body.notte #timers, body.notte #seconds { display: none; }
 
 @media (orientation: portrait) {
     #app { grid-template-columns: 1fr; grid-template-rows: auto auto minmax(0, 1fr) auto; }
@@ -309,30 +328,44 @@ body.notte #clock { opacity: .35; }
         <div id="alto">
             <div id="clock"><span id="ore"><span id="hh">00</span><span id="sep">:</span><span id="mm">00</span></span><span id="seconds">00</span></div>
             <div id="date"><span id="d-g">CARICAMENTO...</span> <span id="d-m"></span> <span id="d-a"></span></div>
-            <div id="riposo-label">RIPOSO</div>
         </div>
         <div id="basso">
             <div id="timers"></div>
             <div id="meteo" class="pannello"></div>
         </div>
     </section>
-    <section id="dx" class="pannello">
-        <div id="player">
-            <div id="pl-info"><span id="pl-stato">MUSICA</span><span id="pl-titolo">...</span></div>
+    <section id="dx">
+        <div id="player" class="pannello">
+            <div id="pl-corpo">
+                <div id="pl-eq" class="in-pausa"><span></span><span></span><span></span><span></span><span></span></div>
+                <div id="pl-testi">
+                    <div id="pl-stato">MUSICA</div>
+                    <div id="pl-titolo">...</div>
+                    <div id="pl-artista"></div>
+                </div>
+            </div>
+            <div id="pl-progresso">
+                <span id="pl-tempo" class="t-sx">0:00</span>
+                <div id="pl-barra"><div id="pl-riempi"></div></div>
+                <span id="pl-durata">0:00</span>
+            </div>
             <div id="pl-controlli">
                 <button onclick="event.stopPropagation(); inviaMusica('precedente')" aria-label="Precedente"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="3" height="14"/><path d="M20 5v14L9 12z"/></svg></button>
-                <button id="pl-pause" onclick="event.stopPropagation(); inviaMusica('pausa')" aria-label="Pausa"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16"/><rect x="14" y="4" width="5" height="16"/></svg></button>
-                <button id="pl-play" onclick="event.stopPropagation(); inviaMusica('riprendi')" aria-label="Riprendi" style="display:none"><svg viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></svg></button>
+                <button id="pl-pause" class="grande" onclick="event.stopPropagation(); inviaMusica('pausa')" aria-label="Pausa"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16"/><rect x="14" y="4" width="5" height="16"/></svg></button>
+                <button id="pl-play" class="grande" onclick="event.stopPropagation(); inviaMusica('riprendi')" aria-label="Riprendi" style="display:none"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg></button>
                 <button onclick="event.stopPropagation(); inviaMusica('prossima')" aria-label="Prossima"><svg viewBox="0 0 24 24"><path d="M4 5v14l11-7z"/><rect x="17" y="5" width="3" height="14"/></svg></button>
                 <button onclick="event.stopPropagation(); inviaMusica('stop')" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/></svg></button>
                 <span class="pl-sep"></span>
                 <button onclick="event.stopPropagation(); inviaMusica('volume_giu')" aria-label="Volume meno"><svg viewBox="0 0 24 24"><rect x="4" y="10.5" width="16" height="3"/></svg></button>
+                <div id="pl-volbarra"><div id="pl-volriempi"></div></div>
                 <span id="pl-vol"></span>
                 <button onclick="event.stopPropagation(); inviaMusica('volume_su')" aria-label="Volume piu"><svg viewBox="0 0 24 24"><rect x="4" y="10.5" width="16" height="3"/><rect x="10.5" y="4" width="3" height="16"/></svg></button>
             </div>
         </div>
-        <div class="titolo"><span>PROSSIMI EVENTI</span><span id="cal-agg" class="agg"></span></div>
-        <div id="eventi"></div>
+        <div id="eventi-box" class="pannello">
+            <div class="titolo"><span>PROSSIMI EVENTI</span><span id="cal-agg" class="agg"></span></div>
+            <div id="eventi"></div>
+        </div>
     </section>
     <footer id="barra" onclick="event.stopPropagation(); parlaOra()">
         <div id="status">OFFLINE</div>
@@ -361,7 +394,6 @@ function toccoSchermo() {
 function renderRiposo(stato) {
     const era = document.body.classList.contains('notte');
     document.body.classList.toggle('notte', !!stato);
-    $('riposo-label').style.display = stato === 'manuale' ? 'block' : 'none';
     if (era !== !!stato) allineaColonne();
 }
 function toggleFull() {
@@ -385,12 +417,32 @@ function aggiornaOrologio() {
 const VERSIONE_PAGINA = '__VERSIONE__';
 let PLAYER_VISIBILE = false;
 
+function fmtTempo(sec) {
+    sec = Math.max(0, Math.floor(sec));
+    return Math.floor(sec / 60) + ':' + pad(sec % 60);
+}
 function renderMusica(m) {
     const visibile = !!(m && (m.attiva || m.cerca));
     if (visibile) {
-        $('pl-stato').textContent = m.cerca ? 'CERCO' : (m.pausa ? 'IN PAUSA' : 'IN RIPRODUZIONE');
-        $('pl-titolo').textContent = m.cerca ? m.cerca : (m.titolo || '...');
-        $('pl-vol').textContent = (m.volume === null || m.volume === undefined) ? '' : m.volume + '%';
+        const cerca = !!m.cerca;
+        const nome = cerca ? m.cerca : (m.titolo || '...');
+        let artista = '', brano = nome;
+        const k = nome.indexOf(' - ');
+        if (!cerca && k > 0) { artista = nome.slice(0, k); brano = nome.slice(k + 3); }
+        $('pl-stato').textContent = cerca ? 'CERCO' : (m.pausa ? 'IN PAUSA' : (m.durata ? 'IN RIPRODUZIONE' : 'IN DIRETTA'));
+        $('pl-titolo').textContent = brano;
+        $('pl-artista').textContent = artista;
+        $('pl-eq').classList.toggle('in-pausa', cerca || !!m.pausa);
+        const haDurata = !cerca && m.durata && m.pos !== null && m.pos !== undefined;
+        $('pl-progresso').style.visibility = haDurata ? 'visible' : 'hidden';
+        if (haDurata) {
+            $('pl-riempi').style.width = Math.min(100, m.pos / m.durata * 100) + '%';
+            $('pl-tempo').textContent = fmtTempo(m.pos);
+            $('pl-durata').textContent = fmtTempo(m.durata);
+        }
+        const vol = (m.volume === null || m.volume === undefined) ? null : m.volume;
+        $('pl-vol').textContent = vol === null ? '' : vol + '%';
+        $('pl-volriempi').style.width = (vol === null ? 0 : vol) + '%';
         $('pl-play').style.display = m.pausa ? 'flex' : 'none';
         $('pl-pause').style.display = m.pausa ? 'none' : 'flex';
     }
@@ -1184,7 +1236,10 @@ def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",), comando=Fal
         wf.setframerate(RATE)
         wf.writeframes(normalizza_picco(frames))
 
-    return trascrivi(nome_file, lingue)
+    t_stt = time.time()
+    testo = trascrivi(nome_file, lingue)
+    print(f"\n[TEMPI] riconoscimento vocale {time.time() - t_stt:.1f} s")
+    return testo
 
 
 # ---------------------------------------------------------------------------
@@ -1320,21 +1375,52 @@ def _quando_parlato(q):
     return f"{GIORNI_IT[q.weekday()]} {q.day} {MESI_IT[q.month - 1]}"
 
 
+FILE_CACHE_RADIO = os.path.join(DATI_DIR, "radio.json")
+
+
+def _carica_cache_radio():
+    try:
+        with open(FILE_CACHE_RADIO, encoding="utf-8") as f:
+            return {k: tuple(v) for k, v in json.load(f).items()}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+CACHE_RADIO = _carica_cache_radio()
+
+
 def risolvi_radio(nome):
-    """(titolo, url): prima le radio di config.py (RADIO), poi la ricerca su radio-browser.info."""
+    """(titolo, url): prima le radio di config.py (RADIO), poi quelle gia' trovate, poi la ricerca su radio-browser.info."""
     n = (nome or RADIO_PREFERITA or "").strip().lower()
     if not n:
         return None
     for chiave, url in RADIO_PRESET.items():
         if chiave.lower() in n or n in chiave.lower():
             return chiave, url
+    if n in CACHE_RADIO:
+        return CACHE_RADIO[n]
     ris = musica.cerca_radio(n)
-    return ris[0] if ris else None
+    if ris:
+        CACHE_RADIO[n] = tuple(ris[0])
+        try:
+            with open(FILE_CACHE_RADIO, "w", encoding="utf-8") as f:
+                json.dump(CACHE_RADIO, f, ensure_ascii=False)
+        except OSError:
+            pass
+        return ris[0]
+    return None
 
 
 def riproduci_radio(nome):
+    t0 = time.time()
     r = risolvi_radio(nome)
-    return bool(r and LETTORE.riproduci(r[1], titolo=r[0]))
+    t1 = time.time()
+    ok = bool(r and LETTORE.riproduci(r[1], titolo=r[0]))
+    if r:
+        print(f"[TEMPI] radio: ricerca {t1 - t0:.1f} s | avvio {time.time() - t1:.1f} s")
+    if not ok and r and (nome or "").strip().lower() in CACHE_RADIO:
+        CACHE_RADIO.pop((nome or "").strip().lower(), None)   # link forse scaduto: la prossima volta si cerca di nuovo
+    return ok
 
 
 MUSICA_RICERCA = {"cerca": None}   # cosa sto cercando adesso (lo mostra l'HUD)
@@ -1359,6 +1445,16 @@ def _in_background(etichetta, lavoro, errore):
     t = threading.Thread(target=esegui, daemon=True)
     THREAD_MUSICA[0] = t
     t.start()
+
+
+def _accoda_risultati(query, vid_gia_in_riproduzione):
+    """A musica gia' partita, mette in coda gli altri risultati: "prossima" passa al successivo."""
+    try:
+        altri = [v for v, _ in musica.cerca_youtube(query) if v != vid_gia_in_riproduzione][:7]
+        if altri:
+            LETTORE.accoda([musica.url_youtube(v) for v in altri])
+    except Exception as e:
+        print(f"[MUSICA] coda non riempita: {type(e).__name__}")
 
 
 def attendi_musica(timeout=10):
@@ -1542,10 +1638,20 @@ def esegui_intent(i):
         q = i["query"]
 
         def youtube():
-            risultati = musica.cerca_youtube(q)
-            if risultati:  # veloce: la lista dei risultati, poi si avvia il primo e gli altri restano in coda
+            t0 = time.time()
+            trovato = musica.trova_audio(q)  # UNA ricerca che da' gia' il link diretto: mpv lo riproduce subito
+            t1 = time.time()
+            if trovato:
+                titolo, url, vid = trovato
+                ok = LETTORE.riproduci(url, titolo=titolo)
+                print(f"[TEMPI] ricerca {t1 - t0:.1f} s | avvio {time.time() - t1:.1f} s")
+                if ok:
+                    threading.Thread(target=_accoda_risultati, args=(q, vid), daemon=True).start()
+                return ok
+            risultati = musica.cerca_youtube(q)  # ripiego: elenco dei risultati, poi mpv li risolve uno per uno
+            if risultati:
                 return LETTORE.riproduci_lista([musica.url_youtube(v) for v, _ in risultati], titolo=risultati[0][1])
-            return LETTORE.riproduci(musica.sorgente_youtube(q), titolo=q)  # ripiego: la ricerca la fa mpv
+            return LETTORE.riproduci(musica.sorgente_youtube(q), titolo=q)  # ultimo ripiego: ricerca affidata a mpv
         _in_background(q, youtube, "Non riesco ad avviare la musica, Signore.")
         return ""
 
@@ -1693,6 +1799,10 @@ def main():
         print("[CALENDARIO] ICAL_URL non impostato in config.py: pannello calendario disattivato")
 
     avvia_server_audio()
+    # Il lettore musicale e yt-dlp si preparano subito, in background: il primo "metti..." non paga l'avvio
+    threading.Thread(target=LETTORE.avvia, daemon=True).start()
+    if MUSICA_YOUTUBE:
+        threading.Thread(target=musica.precarica_youtube, daemon=True).start()
     time.sleep(2)
     parla(TESTO_DEFAULT)
     HUD_STATO = "IN ATTESA"

@@ -67,8 +67,98 @@ def sorgente_youtube(query, n=5):
     return f"ytdl://ytsearch{n}:{query}"
 
 
+class _LoggerMuto:
+    """yt-dlp non deve scrivere i suoi errori nel terminale di Jarvis."""
+    def debug(self, m): pass
+    def info(self, m): pass
+    def warning(self, m): pass
+    def error(self, m): pass
+
+
+_YDL = {"provato": False, "modulo": None, "audio": None, "elenco": None}
+_LOCK_YDL = threading.Lock()
+_CACHE_AUDIO = {}      # ricerca -> (quando, titolo, url diretto, id): riascoltare lo stesso brano e' istantaneo
+DURATA_CACHE_AUDIO = 2 * 3600   # i link diretti di YouTube scadono dopo qualche ora
+
+
+def precarica_youtube():
+    """Importa yt-dlp una volta sola (all'avvio, in background): ogni ricerca evita di avviare un nuovo
+    processo Python, che sulla tablet costa diversi secondi."""
+    with _LOCK_YDL:
+        if _YDL["provato"]:
+            return _YDL["modulo"] is not None
+        _YDL["provato"] = True
+        try:
+            import yt_dlp
+            base = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 10, "logger": _LoggerMuto()}
+            _YDL["audio"] = yt_dlp.YoutubeDL({**base, "format": "bestaudio/best", "noplaylist": True})
+            _YDL["elenco"] = yt_dlp.YoutubeDL({**base, "extract_flat": "in_playlist"})
+            _YDL["modulo"] = yt_dlp
+            return True
+        except Exception:
+            return False
+
+
+def _url_da_info(info):
+    if info.get("url"):
+        return info["url"]
+    for f in info.get("requested_formats") or []:
+        if f.get("url"):
+            return f["url"]
+    audio = [f for f in info.get("formats") or [] if f.get("url") and f.get("acodec") not in (None, "none")]
+    return audio[-1]["url"] if audio else None
+
+
+def trova_audio(query, run=subprocess.run, timeout=45):
+    """(titolo, url diretto, id) del primo risultato: UNA sola ricerca, poi mpv riproduce il link senza
+    rifare l'estrazione. Usa yt-dlp gia' caricato in memoria; se non c'e', lo lancia come programma."""
+    chiave = query.strip().lower()
+    c = _CACHE_AUDIO.get(chiave)
+    if c and time.time() - c[0] < DURATA_CACHE_AUDIO:
+        return c[1:]
+    risultato = None
+    if not _YDL["provato"]:
+        precarica_youtube()
+    if _YDL["audio"] is not None:
+        try:
+            with _LOCK_YDL:
+                info = _YDL["audio"].extract_info(f"ytsearch1:{query}", download=False)
+            voci = [v for v in (info.get("entries") or [info]) if v]
+            url = _url_da_info(voci[0]) if voci else None
+            if url:
+                risultato = (voci[0].get("title") or query, url, voci[0].get("id"))
+        except Exception:
+            risultato = None
+    if risultato is None:
+        try:
+            r = run(["yt-dlp", "-f", "bestaudio/best", "--no-playlist", "--no-warnings", "--print",
+                     "%(id)s|||%(title)s|||%(url)s", f"ytsearch1:{query}"],
+                    capture_output=True, text=True, timeout=timeout)
+            righe = [x for x in (getattr(r, "stdout", "") or "").splitlines() if x.count("|||") >= 2]
+            if righe:
+                vid, titolo, url = righe[-1].split("|||", 2)
+                if url.strip().startswith("http"):
+                    risultato = (titolo.strip() or query, url.strip(), vid.strip() or None)
+        except (OSError, subprocess.TimeoutExpired):
+            risultato = None
+    if risultato:
+        _CACHE_AUDIO[chiave] = (time.time(),) + risultato
+        while len(_CACHE_AUDIO) > 30:
+            _CACHE_AUDIO.pop(next(iter(_CACHE_AUDIO)))
+    return risultato
+
+
 def cerca_youtube(query, n=8, run=subprocess.run, timeout=25):
     """[(id, titolo)] con yt-dlp --flat-playlist: legge solo l'elenco dei risultati, e' molto piu' veloce."""
+    if run is subprocess.run and _YDL["elenco"] is not None:
+        try:
+            with _LOCK_YDL:
+                info = _YDL["elenco"].extract_info(f"ytsearch{n}:{query}", download=False)
+            ris = [(v["id"], (v.get("title") or "").strip()) for v in (info.get("entries") or []) if v and v.get("id")]
+            if ris:
+                return ris
+        except Exception:
+            pass
     try:
         r = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s|||%(title)s", f"ytsearch{n}:{query}"],
                 capture_output=True, text=True, timeout=timeout)
@@ -205,6 +295,13 @@ class Lettore:
         self.titolo_sorgente = titolo
         return ok
 
+    def accoda(self, sorgenti):
+        """Aggiunge in coda (dopo il brano in corso) senza interrompere."""
+        ok = True
+        for src in sorgenti:
+            ok = self._cmd("loadfile", src, "append")[0] and ok
+        return ok
+
     def attivo(self):
         ok, v = self._cmd("get_property", "idle-active")
         return bool(ok and v is False)
@@ -280,10 +377,14 @@ class Lettore:
 
     def stato(self):
         if not self.attivo():
-            return {"attiva": False, "pausa": False, "titolo": None, "volume": None}
+            return {"attiva": False, "pausa": False, "titolo": None, "volume": None, "pos": None, "durata": None}
         v = self.volume()
+        ok, pos = self._cmd("get_property", "time-pos")
+        ok2, durata = self._cmd("get_property", "duration")   # nelle dirette (radio) non esiste
         return {"attiva": True, "pausa": self.in_pausa(), "titolo": self.titolo(),
-                "volume": int(round(v)) if v is not None else None}
+                "volume": int(round(v)) if v is not None else None,
+                "pos": float(pos) if ok and pos is not None else None,
+                "durata": float(durata) if ok2 and durata else None}
 
     # -- ducking ----------------------------------------------------------------------------------
     def abbassa(self, fattore=0.25):

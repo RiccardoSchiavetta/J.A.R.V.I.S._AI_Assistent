@@ -28,7 +28,7 @@ Il progetto gira interamente su Termux (ambiente Linux per Android) e utilizza *
 * **🎚️ Microfono regolabile:** un guadagno software amplifica la voce (utile se il microfono della tablet è basso) e con `python jarvis.py --calibra` trovi i valori giusti per la tua stanza e la tua distanza. Vedi [Regolare il microfono](#️-regolare-il-microfono).
 * **📴 Spegnimento Vocale:** Comando di spegnimento vocale integrato. Frasi come *"Spegniti"*, *"Shutdown"*, *"Esci"*, *"Chiudi tutto"*, *"Termina"* o *"Addio"* terminano la sessione in modo pulito, sbloccando il wake-lock e aggiornando lo stato HUD.
 * **📳 Feedback Tattile:** Vibrazione breve del dispositivo alla rilevazione della wake word, per conferma immediata.
-* **🖥️ Interfaccia HUD:** Server Web locale (Flask) che proietta un'interfaccia grafica animata con orologio, meteo, prossimi eventi, timer e sveglie attivi, un **lettore musicale** con titolo e pulsanti (precedente, pausa/play, prossima, stop, volume), e stato di Jarvis, visualizzabile a schermo intero come Web App (PWA). Quando suona una sveglia o un timer compare un avviso con i pulsanti **FERMA** e **RIMANDA**. Lo stato cambia colore dinamicamente in base all'attività: ciano (attesa), verde (ascolto), giallo (elaborazione), rosso (parlando).
+* **🖥️ Interfaccia HUD:** Server Web locale (Flask) che proietta un'interfaccia grafica animata con orologio, meteo, prossimi eventi, timer e sveglie attivi, un **riquadro musicale** separato (titolo, artista, avanzamento e pulsanti), e stato di Jarvis, visualizzabile a schermo intero come Web App (PWA). Quando suona una sveglia o un timer compare un avviso con i pulsanti **FERMA** e **RIMANDA**. Lo stato cambia colore dinamicamente in base all'attività: ciano (attesa), verde (ascolto), giallo (elaborazione), rosso (parlando).
 * **🔒 Sicurezza:** Il server web ascolta solo su `localhost`; le app possono essere lanciate solo se presenti nella lista `LISTA_APP` (il testo generato dal modello non viene mai eseguito come comando); chiavi e URL privati stanno solo in `config.py`.
 * **🛠️ Ottimizzazione Hardware:** Bypassa le limitazioni audio di Android/EMUI utilizzando driver nativi Linux (`pulseaudio` e `parecord`) per un ascolto stabile in background.
 * **🔋 Always On:** Progettato per girare 24/7 su tablet collegati all'alimentazione, con `termux-wake-lock` attivo.
@@ -56,12 +56,14 @@ Jarvis usa un lettore `mpv` interno, controllato a voce. Ci sono tre sorgenti:
 | Sorgente | Esempio | Cosa serve |
 |---|---|---|
 | **Radio** | *"Metti radio deejay"*, *"accendi la radio rtl 102.5"* | Niente: le stazioni si cercano su [radio-browser.info](https://www.radio-browser.info), in ordine di ascolti, prima in Italia. Puoi fissare i tuoi link in `RADIO` |
-| **YouTube** | *"Metti i Queen"*, *"metti la canzone Bohemian Rhapsody"* | `pkg install yt-dlp`. Parte il primo risultato e gli altri (fino a 8) restano in coda: *"prossima"* passa al successivo. La ricerca richiede qualche secondo sulla tablet: nel frattempo il lettore a schermo mostra *CERCO* e Jarvis continua ad ascoltarti |
+| **YouTube** | *"Metti i Queen"*, *"metti la canzone Bohemian Rhapsody"* | `pkg install yt-dlp`. Una sola ricerca restituisce il link diretto, che parte subito; gli altri risultati (fino a 7) si mettono in coda dopo: *"prossima"* passa al successivo. Mentre cerca il riquadro mostra *CERCO* e Jarvis continua ad ascoltarti. Un brano già cercato riparte subito (per 2 ore) |
 | **File della tablet** | *"Metti un po' di musica"*, *"riproduci la mia musica"* | File audio nelle cartelle `MUSICA_CARTELLE` (vedi sotto) |
 
 **Controlli:** *"pausa"*, *"riprendi"*, *"prossima canzone"*, *"canzone precedente"*, *"stop"* / *"spegni la musica"*, *"alza il volume"*, *"abbassa il volume"*, *"volume 40"* (da 0 a 100; i numeri da 1 a 10 valgono come scala di dieci), *"cosa sta suonando?"*.
 
-**Lettore a schermo:** quando suona qualcosa, in alto a destra (sopra gli eventi, che si accorciano per fargli spazio) compare un lettore con titolo, **precedente · pausa/play · prossima · stop** e **volume − / +**. Sparisce da solo quando la musica finisce. Mostra la musica del lettore di Jarvis (radio, YouTube, file), non quella di Amazon Music.
+**Riquadro musicale a schermo:** quando suona qualcosa compare, in alto a destra e **separato dal calendario** (gli eventi si accorciano per fargli spazio), un riquadro con equalizzatore animato, **titolo e artista**, barra di **avanzamento** con tempo trascorso e totale (*IN DIRETTA* per le radio), pulsanti **precedente · pausa/play · prossima · stop** e **volume − / +** con barra. Sparisce da solo quando la musica finisce. Mostra la musica del lettore di Jarvis (radio, YouTube, file), non quella di Amazon Music.
+
+**Se la musica parte lentamente:** nel terminale Jarvis scrive quanto impiega ogni passaggio, per capire dove si perde il tempo: `[TEMPI] riconoscimento vocale ...` (trascrizione di Google), `[TEMPI] ricerca ... | avvio ...` (ricerca del brano e partenza). Le radio trovate vengono ricordate, quindi dalla seconda volta partono subito.
 
 **Musica che si abbassa da sola ("ducking"):** appena Jarvis sente la wake word (o tocchi la barra di stato), la musica scende a `DUCKING` (di default un quarto) mentre ascolta e risponde, poi torna al volume di prima. Se in quel momento chiedi di cambiare volume, il nuovo livello resta.
 
@@ -81,7 +83,7 @@ Amazon **non offre un'API** ai programmi esterni, quindi Jarvis non può dire al
   Da quel momento *"pausa"*, *"riprendi"*, *"prossima"* e *"precedente"* controllano l'app che sta suonando quando il lettore interno è fermo. Il **volume** (*"alza il volume"*, *"volume 40"*) usa `termux-volume` e **non** richiede `adb`.
 
 ### 🌙 Modalità riposo
-La modalità riposo mostra solo l'orologio, attenuato, e silenzia gli annunci del calendario. **Timer e sveglie suonano comunque**, anche in riposo.
+La modalità riposo mostra **solo l'orologio al centro**, attenuato (niente data, meteo, eventi, scritte o timer), e silenzia gli annunci del calendario. Se suona una sveglia o un timer compare comunque l'avviso con i pulsanti. **Timer e sveglie suonano comunque**, anche in riposo.
 
 * **Notte automatica:** dalle 00:00 alle 08:00 (si cambia con `NOTTE_INIZIO` e `NOTTE_FINE` in `config.py`) Jarvis va in riposo da solo e ne esce da solo. Di notte risponde comunque ai comandi con la wake word.
 * **Riposo manuale, quando esci:** *"Jarvis, sto uscendo"*, *"esco di casa"*, *"vado via"*, *"vado a lavorare"*, *"a dopo"*, *"entra in modalità riposo"*, *"riposati"*. Jarvis ferma la musica e passa in riposo. Resta così, anche di giorno, finché non lo risvegli. Mentre sei fuori ascolta **solo** la frase di risveglio (anche in inglese). Lo stato viene salvato: se riavvii lo script, il riposo resta.
@@ -403,7 +405,7 @@ I comandi segnati ⚡ sono riconosciuti in locale (istantanei); gli altri vanno 
 | *"Stop"* non ferma la sveglia | Il microfono non ti sente sopra i bip | Usa i pulsanti **FERMA** / **RIMANDA** sullo schermo, o parla nella pausa tra i bip |
 | La sveglia non è suonata dopo un riavvio | Jarvis era spento all'ora della sveglia | Le sveglie perse non suonano più; quelle ricorrenti si riprogrammano da sole |
 | *"Wake up, daddy's home"* non lo risveglia | Il riconoscimento ha sentito male la frase inglese | Prova in italiano: *"svegliati"*, *"papà è tornato"*, *"sono a casa"*; oppure tocca lo schermo |
-| Di giorno lo schermo è scuro e c'è scritto RIPOSO | È in riposo manuale (hai detto *"sto uscendo"*) e resta così finché non lo risvegli | Dì *"svegliati"* o tocca lo schermo |
+| Di giorno lo schermo è scuro e si vede solo l'orologio | È in riposo manuale (hai detto *"sto uscendo"*) e resta così finché non lo risvegli | Dì *"svegliati"* o tocca lo schermo |
 | Devo parlare forte, o Jarvis mi taglia la frase a metà | Il microfono della tablet è basso, o la soglia della voce è troppo alta | `python jarvis.py --calibra` e copia i valori in `config.py` (vedi *Regolare il microfono*); se serve, alza `TEMPO_SILENZIO_STOP` |
 | Dopo un aggiornamento lo schermo non mostra le novità (pulsanti, lettore, riposo) | Il browser ha ancora la pagina vecchia: la pagina non si ricarica da sola finché non ha il codice di ricarica automatica | Chiudi l'app/pagina dai recenti e riaprila; se resta vecchia, in Chrome apri `localhost:5000` e ricarica (menù ⋮ → aggiorna) oppure cancella i dati del sito. Da questa versione in poi si ricarica da sola quando il server viene aggiornato |
 | Toccando la barra non succede nulla | Stai guardando una pagina vecchia (vedi sopra) | Ricarica la pagina: la barra deve illuminarsi di verde con *TI ASCOLTO* |
