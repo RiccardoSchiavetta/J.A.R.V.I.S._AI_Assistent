@@ -24,10 +24,11 @@ Il progetto gira interamente su Termux (ambiente Linux per Android) e utilizza *
 * **🗣️ Voce:** Utilizza **gTTS (Google Text-to-Speech)** per una sintesi vocale italiana chiara e affidabile, con riproduzione tramite **mpv**.
 * **👂 Wake Word & VAD:** Riconoscimento vocale continuo con alias fonetici (*"Jarvis"*, *"Computer"*, *"Assistente"*, *"Svegliati"* e varianti di pronuncia). Il confronto è a **parole intere**, per evitare attivazioni accidentali. Rilevamento dinamico dell'attività vocale (VAD) tramite monitoraggio audio a basso livello (`parecord`) con analisi RMS in tempo reale e **soglia adattiva**: si alza da sola se la stanza è rumorosa.
 * **🌙 Modalità riposo:** schermo scuro con solo l'orologio. Si attiva da sola di notte (dalle 00:00 alle 08:00), oppure a voce quando esci (*"Jarvis, sto uscendo"*). Per risvegliarlo basta dire *"Wake up, daddy's home"* (o *"svegliati, papà è a casa"*, *"sono a casa"*), senza spegnere e riaccendere nulla.
-* **👆 Tocca per parlare:** toccando la barra di stato in basso, Jarvis ascolta subito il comando senza wake word. È il modo più affidabile quando la musica è alta.
+* **👆 Tocca per parlare:** toccando la barra in basso (c'è scritto *TOCCA QUI PER PARLARE*), Jarvis ascolta subito il comando senza wake word. La barra si illumina di verde e dice *TI ASCOLTO*. È il modo più affidabile quando la musica è alta.
+* **🎚️ Microfono regolabile:** un guadagno software amplifica la voce (utile se il microfono della tablet è basso) e con `python jarvis.py --calibra` trovi i valori giusti per la tua stanza e la tua distanza. Vedi [Regolare il microfono](#️-regolare-il-microfono).
 * **📴 Spegnimento Vocale:** Comando di spegnimento vocale integrato. Frasi come *"Spegniti"*, *"Shutdown"*, *"Esci"*, *"Chiudi tutto"*, *"Termina"* o *"Addio"* terminano la sessione in modo pulito, sbloccando il wake-lock e aggiornando lo stato HUD.
 * **📳 Feedback Tattile:** Vibrazione breve del dispositivo alla rilevazione della wake word, per conferma immediata.
-* **🖥️ Interfaccia HUD:** Server Web locale (Flask) che proietta un'interfaccia grafica animata con orologio, meteo, prossimi eventi, timer e sveglie attivi, musica in riproduzione e stato di Jarvis, visualizzabile a schermo intero come Web App (PWA). Quando suona una sveglia o un timer compare un avviso con i pulsanti **FERMA** e **RIMANDA**. Lo stato cambia colore dinamicamente in base all'attività: ciano (attesa), verde (ascolto), giallo (elaborazione), rosso (parlando).
+* **🖥️ Interfaccia HUD:** Server Web locale (Flask) che proietta un'interfaccia grafica animata con orologio, meteo, prossimi eventi, timer e sveglie attivi, un **lettore musicale** con titolo e pulsanti (precedente, pausa/play, prossima, stop, volume), e stato di Jarvis, visualizzabile a schermo intero come Web App (PWA). Quando suona una sveglia o un timer compare un avviso con i pulsanti **FERMA** e **RIMANDA**. Lo stato cambia colore dinamicamente in base all'attività: ciano (attesa), verde (ascolto), giallo (elaborazione), rosso (parlando).
 * **🔒 Sicurezza:** Il server web ascolta solo su `localhost`; le app possono essere lanciate solo se presenti nella lista `LISTA_APP` (il testo generato dal modello non viene mai eseguito come comando); chiavi e URL privati stanno solo in `config.py`.
 * **🛠️ Ottimizzazione Hardware:** Bypassa le limitazioni audio di Android/EMUI utilizzando driver nativi Linux (`pulseaudio` e `parecord`) per un ascolto stabile in background.
 * **🔋 Always On:** Progettato per girare 24/7 su tablet collegati all'alimentazione, con `termux-wake-lock` attivo.
@@ -55,10 +56,12 @@ Jarvis usa un lettore `mpv` interno, controllato a voce. Ci sono tre sorgenti:
 | Sorgente | Esempio | Cosa serve |
 |---|---|---|
 | **Radio** | *"Metti radio deejay"*, *"accendi la radio rtl 102.5"* | Niente: le stazioni si cercano su [radio-browser.info](https://www.radio-browser.info), in ordine di ascolti, prima in Italia. Puoi fissare i tuoi link in `RADIO` |
-| **YouTube** | *"Metti i Queen"*, *"metti la canzone Bohemian Rhapsody"* | `pkg install yt-dlp`. Parte il primo risultato su 5, *"prossima"* passa al successivo |
+| **YouTube** | *"Metti i Queen"*, *"metti la canzone Bohemian Rhapsody"* | `pkg install yt-dlp`. Parte il primo risultato e gli altri (fino a 8) restano in coda: *"prossima"* passa al successivo. La ricerca richiede qualche secondo sulla tablet: nel frattempo il lettore a schermo mostra *CERCO* e Jarvis continua ad ascoltarti |
 | **File della tablet** | *"Metti un po' di musica"*, *"riproduci la mia musica"* | File audio nelle cartelle `MUSICA_CARTELLE` (vedi sotto) |
 
 **Controlli:** *"pausa"*, *"riprendi"*, *"prossima canzone"*, *"canzone precedente"*, *"stop"* / *"spegni la musica"*, *"alza il volume"*, *"abbassa il volume"*, *"volume 40"* (da 0 a 100; i numeri da 1 a 10 valgono come scala di dieci), *"cosa sta suonando?"*.
+
+**Lettore a schermo:** quando suona qualcosa, in alto a destra (sopra gli eventi, che si accorciano per fargli spazio) compare un lettore con titolo, **precedente · pausa/play · prossima · stop** e **volume − / +**. Sparisce da solo quando la musica finisce. Mostra la musica del lettore di Jarvis (radio, YouTube, file), non quella di Amazon Music.
 
 **Musica che si abbassa da sola ("ducking"):** appena Jarvis sente la wake word (o tocchi la barra di stato), la musica scende a `DUCKING` (di default un quarto) mentre ascolta e risponde, poi torna al volume di prima. Se in quel momento chiedi di cambiare volume, il nuovo livello resta.
 
@@ -85,6 +88,29 @@ La modalità riposo mostra solo l'orologio, attenuato, e silenzia gli annunci de
 * **Risveglio:** dì *"Wake up, daddy's home"* come nel film, oppure *"svegliati"*, *"svegliati, papà è a casa"*, *"papà è tornato"*, *"sono a casa"*, *"sono tornato"*, *"esci dalla modalità riposo"*. Non serve la wake word. Jarvis risponde *"Bentornato a casa, Signore"* e ti dice qual è il prossimo impegno del calendario. In alternativa, **tocca lo schermo**: si risveglia in silenzio.
 * **Risvegliarlo di notte:** se lo risvegli durante la notte automatica, resta sveglio fino alle 08:00; la notte dopo torna da solo in riposo.
 * **Frasi in inglese:** il riconoscimento vocale è in italiano, e una frase inglese verrebbe storpiata. Per questo, in riposo, ogni frase viene trascritta due volte (italiano e inglese): così *"wake up, daddy's home"* viene capita bene.
+
+### 🎚️ Regolare il microfono
+Il microfono di una tablet è debole: se devi alzare la voce o Jarvis ti taglia la frase prima della fine, regolalo così.
+
+1. Lancia la calibrazione e segui le istruzioni a schermo (3 secondi di silenzio, poi parli per 6 secondi alla distanza a cui stai di solito):
+
+   ```bash
+   python jarvis.py --calibra
+   ```
+2. Copia in `config.py` le due righe che stampa, per esempio:
+
+   ```python
+   GUADAGNO_MIC = 4.5
+   SOGLIA_VOCE = 600
+   ```
+3. Riavvia Jarvis e prova a parlare a voce normale.
+
+Cosa fanno:
+* `GUADAGNO_MIC` (di default `3.0`) amplifica l'audio prima di tutto il resto. Più è alto, meglio ti sente da lontano, ma amplifica anche i rumori.
+* `SOGLIA_VOCE` (di default `500`) è il livello oltre il quale Jarvis considera che stai parlando. Si alza da sola se la stanza è rumorosa.
+* `TEMPO_SILENZIO_STOP` (di default `1.5`) sono i secondi di silenzio dopo i quali chiude la registrazione. Se ti taglia ancora a metà frase, prova `2.0`.
+
+Inoltre: la fine della frase (le sillabe deboli) non viene più scambiata per silenzio, e prima di mandare l'audio al riconoscimento la voce bassa viene portata a un buon livello.
 
 ### 🤖 Personalità & System Prompt
 Il modello AI è configurato con un system prompt dettagliato che definisce il comportamento di J.A.R.V.I.S.:
@@ -223,6 +249,9 @@ Apri Chrome sul dispositivo, vai su `http://localhost:5000` e aggiungi la pagina
 | `DUCKING` | No | `0.25` | A che frazione scende la musica mentre Jarvis ascolta (0.25 = un quarto) |
 | `SVEGLIA_MAX_SEC` | No | `300` | Dopo quanti secondi una sveglia smette da sola di suonare |
 | `SNOOZE_MIN` | No | `10` | Minuti di *"rimanda"* |
+| `GUADAGNO_MIC` | No | `3.0` | Amplificazione del microfono (vedi *Regolare il microfono*) |
+| `SOGLIA_VOCE` | No | `500` | Livello minimo di voce, dopo il guadagno |
+| `TEMPO_SILENZIO_STOP` | No | `1.5` | Secondi di silenzio dopo i quali finisce la registrazione |
 | `NOTTE_INIZIO`, `NOTTE_FINE` | No | `0`, `8` | Ore della notte automatica (modalità riposo): dalle 00:00 alle 08:00 |
 | `DATI_DIR` | No | `"~/.jarvis"` | Dove si salvano timer, sveglie e lo stato di riposo |
 
@@ -262,6 +291,10 @@ ADB_DISPOSITIVO = "localhost:5555"                      # solo se hai fatto la p
 # Riposo (opzionale): ore della notte automatica
 NOTTE_INIZIO = 0
 NOTTE_FINE = 8
+
+# Microfono (opzionale): i valori giusti li trovi con  python jarvis.py --calibra
+GUADAGNO_MIC = 3.0
+SOGLIA_VOCE = 500
 ```
 
 ### 📅 Come ottenere l'URL del tuo Google Calendar
@@ -371,6 +404,9 @@ I comandi segnati ⚡ sono riconosciuti in locale (istantanei); gli altri vanno 
 | La sveglia non è suonata dopo un riavvio | Jarvis era spento all'ora della sveglia | Le sveglie perse non suonano più; quelle ricorrenti si riprogrammano da sole |
 | *"Wake up, daddy's home"* non lo risveglia | Il riconoscimento ha sentito male la frase inglese | Prova in italiano: *"svegliati"*, *"papà è tornato"*, *"sono a casa"*; oppure tocca lo schermo |
 | Di giorno lo schermo è scuro e c'è scritto RIPOSO | È in riposo manuale (hai detto *"sto uscendo"*) e resta così finché non lo risvegli | Dì *"svegliati"* o tocca lo schermo |
+| Devo parlare forte, o Jarvis mi taglia la frase a metà | Il microfono della tablet è basso, o la soglia della voce è troppo alta | `python jarvis.py --calibra` e copia i valori in `config.py` (vedi *Regolare il microfono*); se serve, alza `TEMPO_SILENZIO_STOP` |
+| Dopo un aggiornamento lo schermo non mostra le novità (pulsanti, lettore, riposo) | Il browser ha ancora la pagina vecchia: la pagina non si ricarica da sola finché non ha il codice di ricarica automatica | Chiudi l'app/pagina dai recenti e riaprila; se resta vecchia, in Chrome apri `localhost:5000` e ricarica (menù ⋮ → aggiorna) oppure cancella i dati del sito. Da questa versione in poi si ricarica da sola quando il server viene aggiornato |
+| Toccando la barra non succede nulla | Stai guardando una pagina vecchia (vedi sopra) | Ricarica la pagina: la barra deve illuminarsi di verde con *TI ASCOLTO* |
 | *"Jarvis"* non viene riconosciuto con la musica alta | Un solo microfono, nessuna cancellazione dell'eco | Tocca la barra di stato per parlare, oppure abbassa la musica |
 | `git pull` rifiuta di aggiornare per modifiche locali | Hai modificato `jarvis.py` (o ci sono file `.pyc` versionati) sulla tablet | Sposta le tue impostazioni in `config.py`; poi `cp jarvis.py ~/jarvis_backup.py` e `git restore jarvis.py` prima del `git pull`. Per i `.pyc`: `git rm -r --cached __pycache__` una volta sul PC, poi commit e push |
 | `./jarvis.py: Permission denied` | Lo script non è eseguibile | Si avvia sempre con `python jarvis.py` |

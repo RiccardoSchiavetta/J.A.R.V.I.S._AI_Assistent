@@ -11,6 +11,10 @@ import wave
 import math
 import re
 import queue
+import hashlib
+import array
+import statistics
+import sys
 from collections import deque
 from datetime import datetime, timedelta, time as dtime
 from flask import Flask, jsonify, Response, request
@@ -122,8 +126,10 @@ HUD_STATO = "INIZIALIZZAZIONE"
 HUD_TESTO = TESTO_DEFAULT
 
 # Impostazioni audio
-SOGLIA_RUMORE = 800        # soglia minima: l'adattiva la alza se la stanza e' rumorosa
-TEMPO_SILENZIO_STOP = 1.2  # secondi di silenzio dopo il parlato prima di chiudere la registrazione
+# Microfono (provali con "python jarvis.py --calibra"): il guadagno amplifica l'audio prima di tutto il resto
+GUADAGNO_MIC = float(getattr(config, "GUADAGNO_MIC", 3.0))
+SOGLIA_RUMORE = int(getattr(config, "SOGLIA_VOCE", 500))   # livello minimo di voce (dopo il guadagno): l'adattiva la alza se la stanza e' rumorosa
+TEMPO_SILENZIO_STOP = float(getattr(config, "TEMPO_SILENZIO_STOP", 1.5))  # secondi di silenzio dopo il parlato prima di chiudere la registrazione
 MAX_DURATA = 20
 RMS_RECENTI = deque(maxlen=120)  # ~4 s di chunk, per stimare il rumore di fondo
 
@@ -259,7 +265,21 @@ body.parla .a2 { animation-duration: 4s; }
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 #timers .musica { color: var(--c); opacity: .85; font-size: .7em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#barra { cursor: pointer; }
+#barra { cursor: pointer; position: relative; }
+#barra-hint { position: absolute; right: 0; top: 1.6vh; font-size: min(1.4vw, 2.5vh); letter-spacing: 3px; opacity: .45; }
+#barra.toccato { background: rgba(51,255,119,.14); }
+#barra.toccato #status { color: #33ff77 !important; }
+#player { display: none; border-bottom: 1px solid var(--linea); padding-bottom: 1.4vh; margin-bottom: 1.4vh; }
+#pl-info { display: flex; gap: 1.2vw; align-items: baseline; font-size: min(1.9vw, 3.4vh); min-width: 0; }
+#pl-stato { flex: 0 0 auto; letter-spacing: 3px; opacity: .65; font-size: .8em; }
+#pl-titolo { flex: 1; min-width: 0; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pl-controlli { display: flex; align-items: center; gap: 1.1vw; margin-top: 1vh; }
+#player button { width: min(5.6vh, 4vw); height: min(5.6vh, 4vw); min-width: 42px; min-height: 42px; display: flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--c); border: 1px solid var(--linea); border-radius: 10px; padding: 0; }
+#player button:active { background: rgba(0,229,255,.22); }
+#player button svg { width: 58%; height: 58%; fill: currentColor; }
+#pl-controlli .pl-sep { flex: 1; }
+#pl-vol { min-width: 3.4em; text-align: center; font-size: min(1.8vw, 3.2vh); }
 #squillo { display: none; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; background: rgba(0,0,0,.88);
     flex-direction: column; align-items: center; justify-content: center; gap: 5vh; text-align: center; }
 #sq-titolo { font-size: min(7vw, 13vh); font-weight: bold; color: var(--warn); text-shadow: 0 0 24px rgba(255,214,51,.6); animation: pulse 1s infinite; }
@@ -297,12 +317,27 @@ body.notte #clock { opacity: .35; }
         </div>
     </section>
     <section id="dx" class="pannello">
+        <div id="player">
+            <div id="pl-info"><span id="pl-stato">MUSICA</span><span id="pl-titolo">...</span></div>
+            <div id="pl-controlli">
+                <button onclick="event.stopPropagation(); inviaMusica('precedente')" aria-label="Precedente"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="3" height="14"/><path d="M20 5v14L9 12z"/></svg></button>
+                <button id="pl-pause" onclick="event.stopPropagation(); inviaMusica('pausa')" aria-label="Pausa"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="5" height="16"/><rect x="14" y="4" width="5" height="16"/></svg></button>
+                <button id="pl-play" onclick="event.stopPropagation(); inviaMusica('riprendi')" aria-label="Riprendi" style="display:none"><svg viewBox="0 0 24 24"><path d="M6 4v16l14-8z"/></svg></button>
+                <button onclick="event.stopPropagation(); inviaMusica('prossima')" aria-label="Prossima"><svg viewBox="0 0 24 24"><path d="M4 5v14l11-7z"/><rect x="17" y="5" width="3" height="14"/></svg></button>
+                <button onclick="event.stopPropagation(); inviaMusica('stop')" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/></svg></button>
+                <span class="pl-sep"></span>
+                <button onclick="event.stopPropagation(); inviaMusica('volume_giu')" aria-label="Volume meno"><svg viewBox="0 0 24 24"><rect x="4" y="10.5" width="16" height="3"/></svg></button>
+                <span id="pl-vol"></span>
+                <button onclick="event.stopPropagation(); inviaMusica('volume_su')" aria-label="Volume piu"><svg viewBox="0 0 24 24"><rect x="4" y="10.5" width="16" height="3"/><rect x="10.5" y="4" width="3" height="16"/></svg></button>
+            </div>
+        </div>
         <div class="titolo"><span>PROSSIMI EVENTI</span><span id="cal-agg" class="agg"></span></div>
         <div id="eventi"></div>
     </section>
     <footer id="barra" onclick="event.stopPropagation(); parlaOra()">
         <div id="status">OFFLINE</div>
         <div id="message">...</div>
+        <div id="barra-hint">TOCCA QUI PER PARLARE</div>
     </footer>
 </div>
 <div id="squillo" onclick="event.stopPropagation()">
@@ -347,12 +382,38 @@ function aggiornaOrologio() {
     renderTimers();
 }
 
+const VERSIONE_PAGINA = '__VERSIONE__';
+let PLAYER_VISIBILE = false;
+
+function renderMusica(m) {
+    const visibile = !!(m && (m.attiva || m.cerca));
+    if (visibile) {
+        $('pl-stato').textContent = m.cerca ? 'CERCO' : (m.pausa ? 'IN PAUSA' : 'IN RIPRODUZIONE');
+        $('pl-titolo').textContent = m.cerca ? m.cerca : (m.titolo || '...');
+        $('pl-vol').textContent = (m.volume === null || m.volume === undefined) ? '' : m.volume + '%';
+        $('pl-play').style.display = m.pausa ? 'flex' : 'none';
+        $('pl-pause').style.display = m.pausa ? 'none' : 'flex';
+    }
+    if (visibile !== PLAYER_VISIBILE) {
+        PLAYER_VISIBILE = visibile;
+        $('player').style.display = visibile ? 'block' : 'none';
+        renderEventi();   // il lettore toglie spazio all'elenco eventi
+    }
+}
+function inviaMusica(azione) {
+    fetch('/musica', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ azione: azione }) })
+        .then(() => aggiornaStato()).catch(() => {});
+}
+
 function aggiornaStato() {
     fetch('/data').then(r => r.json()).then(data => {
+        // pagina vecchia (il server e' stato aggiornato): si ricarica da sola
+        if (data.versione && VERSIONE_PAGINA.charAt(0) !== '_' && data.versione !== VERSIONE_PAGINA) { location.reload(); return; }
         $('status').textContent = data.stato;
         $('message').textContent = data.testo;
         renderSquillo(data.squillo);
         renderRiposo(data.riposo);
+        renderMusica(data.musica);
         const s = $('status');
         if (data.stato.includes('PARLANDO')) s.style.color = '#ff3333';
         else if (data.stato.includes('ELABORAZIONE')) s.style.color = '#ffff33';
@@ -375,7 +436,14 @@ function inviaAzione(azione) {
     fetch('/azione', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ azione: azione }) })
         .then(() => aggiornaStato()).catch(() => {});
 }
-function parlaOra() { fetch('/parla', { method: 'POST' }).catch(() => {}); }
+function parlaOra() {
+    // feedback immediato: la barra si illumina e dice che sta ascoltando
+    const b = $('barra');
+    b.classList.add('toccato');
+    $('status').textContent = 'TI ASCOLTO...';
+    setTimeout(() => b.classList.remove('toccato'), 900);
+    fetch('/parla', { method: 'POST' }).catch(() => {});
+}
 
 function aggiornaDash() {
     fetch('/dash').then(r => r.json()).then(d => { DASH = d; renderMeteo(); renderEventi(); renderTimers(); }).catch(() => {});
@@ -467,8 +535,6 @@ function renderTimers() {
         const q = new Date(x.p.quando);
         box.appendChild(el('div', '', 'SVEGLIA ' + pad(q.getHours()) + ':' + pad(q.getMinutes())));
     });
-    const mu = DASH.musica;
-    if (mu && mu.attiva) box.appendChild(el('div', 'musica', (mu.pausa ? 'IN PAUSA ' : 'MUSICA ') + (mu.titolo || '')));
 }
 
 let ULTIMA_ALTEZZA = 0;
@@ -519,15 +585,26 @@ aggiornaOrologio(); aggiornaStato(); aggiornaDash(); allineaColonne();
 """
 
 
+VERSIONE_HUD = hashlib.md5(HTML_HUD.encode("utf-8")).hexdigest()[:10]   # cambia quando cambia la pagina
+
+
+@app.after_request
+def senza_cache(risposta):
+    """Il browser non deve mai tenere una copia vecchia della pagina."""
+    risposta.headers["Cache-Control"] = "no-store"
+    return risposta
+
+
 @app.route('/')
 def index():
-    return Response(HTML_HUD, mimetype='text/html')
+    return Response(HTML_HUD.replace("__VERSIONE__", VERSIONE_HUD), mimetype='text/html')
 
 
 @app.route('/data')
 def get_data():
     voce = SQUILLO["voce"]
     return jsonify({'stato': HUD_STATO, 'testo': HUD_TESTO, 'riposo': RIPOSO.stato(),
+                    'musica': stato_musica(), 'versione': VERSIONE_HUD,
                     'squillo': {'testo': testo_squillo(voce)} if voce else None})
 
 
@@ -548,6 +625,21 @@ def azione_web():
     return jsonify({"ok": False}), 400
 
 
+@app.route('/musica', methods=['POST'])
+def musica_web():
+    """Pulsanti del lettore a schermo."""
+    mappa = {"pausa": {"tipo": "musica_pausa"}, "riprendi": {"tipo": "musica_riprendi"},
+             "prossima": {"tipo": "musica_prossima"}, "precedente": {"tipo": "musica_precedente"},
+             "stop": {"tipo": "musica_stop"}, "volume_su": {"tipo": "volume_delta", "delta": 10},
+             "volume_giu": {"tipo": "volume_delta", "delta": -10}}
+    azione = (request.get_json(silent=True) or {}).get("azione")
+    if azione not in mappa:
+        return jsonify({"ok": False}), 400
+    esegui_intent(mappa[azione])
+    _CACHE_MUSICA["t"] = 0.0  # lo stato mostrato si aggiorna subito
+    return jsonify({"ok": True})
+
+
 @app.route('/parla', methods=['POST'])
 def parla_web():
     """Tocco sulla barra di stato: Jarvis ascolta subito, senza wake word (utile con la musica alta)."""
@@ -564,10 +656,7 @@ def get_dash():
     out["eventi"] = [{"titolo": e["titolo"], "luogo": e["luogo"], "tutto_giorno": e["tutto_giorno"],
                       "inizio": e["inizio"].isoformat(), "fine": e["fine"].isoformat()} for e in eventi]
     out["promemoria"] = PROM.pubblico()
-    try:
-        out["musica"] = LETTORE.stato()
-    except Exception:
-        out["musica"] = {"attiva": False, "pausa": False, "titolo": None}
+    out["musica"] = stato_musica()
     return jsonify(out)
 
 
@@ -969,6 +1058,26 @@ def parla(testo):
     HUD_TESTO = TESTO_DEFAULT
 
 
+def amplifica(data, guadagno):
+    """Moltiplica i campioni a 16 bit (con limite, senza overflow). Serve quando il microfono e' basso."""
+    if not data or abs(guadagno - 1.0) < 0.01:
+        return data
+    campioni = array.array("h")
+    campioni.frombytes(data)
+    return array.array("h", (max(-32768, min(32767, int(c * guadagno))) for c in campioni)).tobytes()
+
+
+def normalizza_picco(frames, obiettivo=20000, max_guadagno=4.0):
+    """Porta la registrazione a un buon livello prima di mandarla al riconoscimento (le voci basse si capiscono male)."""
+    dati = b"".join(frames)
+    campioni = array.array("h")
+    campioni.frombytes(dati[:len(dati) // 2 * 2])
+    picco = max((abs(c) for c in campioni), default=0)
+    if picco == 0 or picco >= obiettivo:
+        return dati
+    return amplifica(dati, min(obiettivo / picco, max_guadagno))
+
+
 def soglia_corrente():
     """Soglia di parlato: mai sotto SOGLIA_RUMORE, sale se il rumore di fondo recente e' alto."""
     if len(RMS_RECENTI) < 20:
@@ -993,7 +1102,8 @@ def trascrivi(nome_file, lingue=("it-IT",)):
     return " ; ".join(testi)
 
 
-def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",)):
+def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",), comando=False):
+    """comando=True: sto ascoltando un comando (dopo wake word o tocco), non aspettando la wake word."""
     global HUD_STATO
 
     if os.path.exists(nome_file):
@@ -1004,10 +1114,10 @@ def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",)):
     RATE = 16000
     CHUNK = 1024
 
-    comando = ["parecord", "--channels=1", "--rate=16000", "--format=s16le", "--raw"]
-    processo = subprocess.Popen(comando, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    cmd_registra = ["parecord", "--channels=1", "--rate=16000", "--format=s16le", "--raw"]
+    processo = subprocess.Popen(cmd_registra, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-    HUD_STATO = "IN ASCOLTO"
+    HUD_STATO = "IN ASCOLTO" if comando else "IN ATTESA"
 
     frames = []
     inizio_silenzio = None
@@ -1022,6 +1132,7 @@ def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",)):
             data = data[:len(data) // 2 * 2]
             if not data:
                 continue
+            data = amplifica(data, GUADAGNO_MIC)
             frames.append(data)
 
             shorts = struct.unpack(f"{len(data)//2}h", data)
@@ -1032,11 +1143,14 @@ def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",)):
             if not ha_parlato:
                 RMS_RECENTI.append(rms)
 
-            if rms > soglia_corrente():
+            soglia = soglia_corrente()
+            if rms > soglia:
                 if not ha_parlato:
                     HUD_STATO = "VOCE RILEVATA..."
                 ha_parlato = True
                 inizio_silenzio = None
+            elif ha_parlato and rms > soglia * 0.5:
+                inizio_silenzio = None  # coda della frase o sillabe deboli: non e' ancora silenzio
             else:
                 if ha_parlato and inizio_silenzio is None:
                     inizio_silenzio = time.time()
@@ -1068,7 +1182,7 @@ def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",)):
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(RATE)
-        wf.writeframes(b''.join(frames))
+        wf.writeframes(normalizza_picco(frames))
 
     return trascrivi(nome_file, lingue)
 
@@ -1223,6 +1337,51 @@ def riproduci_radio(nome):
     return bool(r and LETTORE.riproduci(r[1], titolo=r[0]))
 
 
+MUSICA_RICERCA = {"cerca": None}   # cosa sto cercando adesso (lo mostra l'HUD)
+THREAD_MUSICA = [None]
+_CACHE_MUSICA = {"t": 0.0, "v": None}
+
+
+def _in_background(etichetta, lavoro, errore):
+    """Cerca e avvia la musica senza bloccare l'ascolto: la ricerca puo' durare diversi secondi."""
+    def esegui():
+        MUSICA_RICERCA["cerca"] = etichetta
+        try:
+            ok = lavoro()
+        except Exception as e:
+            print(f"[MUSICA] errore: {type(e).__name__}: {e}")
+            ok = False
+        finally:
+            MUSICA_RICERCA["cerca"] = None
+            _CACHE_MUSICA["t"] = 0.0
+        if not ok:
+            ANNUNCI.put(errore)
+    t = threading.Thread(target=esegui, daemon=True)
+    THREAD_MUSICA[0] = t
+    t.start()
+
+
+def attendi_musica(timeout=10):
+    t = THREAD_MUSICA[0]
+    if t:
+        t.join(timeout)
+
+
+def stato_musica():
+    """Stato del lettore per l'HUD (con un po' di cache: l'HUD lo chiede ogni secondo)."""
+    ora = time.time()
+    if ora - _CACHE_MUSICA["t"] > 0.8 or _CACHE_MUSICA["v"] is None:
+        try:
+            st = dict(LETTORE.stato())
+        except Exception:
+            st = {"attiva": False, "pausa": False, "titolo": None}
+        st.setdefault("volume", None)
+        _CACHE_MUSICA.update(t=ora, v=st)
+    out = dict(_CACHE_MUSICA["v"])
+    out["cerca"] = MUSICA_RICERCA["cerca"]
+    return out
+
+
 def _musica_attiva():
     try:
         return LETTORE.attivo()
@@ -1367,18 +1526,28 @@ def esegui_intent(i):
         nome = i.get("nome") or RADIO_PREFERITA
         if not nome:
             return "Quale radio vuole ascoltare, Signore?"
-        return "" if riproduci_radio(nome) else f"Non riesco a trovare la radio {nome}, Signore."
+        _in_background(f"radio {nome}", lambda: riproduci_radio(nome), f"Non riesco a trovare la radio {nome}, Signore.")
+        return ""
     if t == "musica_locale":
-        files = musica.trova_musica(MUSICA_CARTELLE)
-        if files and LETTORE.riproduci_lista(files, titolo="La mia musica"):
-            return ""
-        if RADIO_PREFERITA and riproduci_radio(RADIO_PREFERITA):
-            return ""
-        return "Non ho musica sulla tablet né una radio preferita, Signore. Provi con: metti radio deejay."
+        def locale():
+            files = musica.trova_musica(MUSICA_CARTELLE)
+            if files and LETTORE.riproduci_lista(files, titolo="La mia musica"):
+                return True
+            return bool(RADIO_PREFERITA and riproduci_radio(RADIO_PREFERITA))
+        _in_background("la tua musica", locale, "Non ho musica sulla tablet né una radio preferita, Signore. Provi con: metti radio deejay.")
+        return ""
     if t == "cerca_musica":
         if not MUSICA_YOUTUBE or not musica.youtube_disponibile():
             return "Per cercare musica su internet serve yt-dlp, Signore."
-        return "" if LETTORE.riproduci(musica.sorgente_youtube(i["query"]), titolo=i["query"]) else "Non riesco ad avviare la musica, Signore."
+        q = i["query"]
+
+        def youtube():
+            risultati = musica.cerca_youtube(q)
+            if risultati:  # veloce: la lista dei risultati, poi si avvia il primo e gli altri restano in coda
+                return LETTORE.riproduci_lista([musica.url_youtube(v) for v, _ in risultati], titolo=risultati[0][1])
+            return LETTORE.riproduci(musica.sorgente_youtube(q), titolo=q)  # ripiego: la ricerca la fa mpv
+        _in_background(q, youtube, "Non riesco ad avviare la musica, Signore.")
+        return ""
 
     # --- apri app ---
     if t == "apri_app":
@@ -1437,6 +1606,15 @@ def rispondi(testo):
     gestisci_risposta_e_comandi(chiedi_a_groq(testo))
 
 
+_PAROLE_VUOTE = {"ehi", "ehy", "hey", "ok", "senti", "ciao", "buongiorno", "buonasera"}
+
+
+def ha_comando(frase):
+    """True se, tolta la wake word, resta qualcosa da eseguire ("jarvis stop", "jarvis pausa"); False per il solo "Jarvis"."""
+    resto = RE_JARVIS.sub(" ", frase)
+    return any(p not in _PAROLE_VUOTE for p in resto.split())
+
+
 def _e_spegnimento(frase):
     """Spegnimento vocale ("esci", "shutdown"...), tranne le frasi di riposo come "esci dalla modalità riposo"."""
     if not RE_SPEGNITI.search(frase):
@@ -1454,9 +1632,9 @@ def gestisci_attivazione(frase_udita):
     HUD_STATO = "WAKE WORD RILEVATA"
     os.system("termux-vibrate -d 100 > /dev/null 2>&1")
     with LETTORE.ducking(DUCKING):  # la musica si abbassa mentre ascolto e rispondo
-        if len(frase_udita.split()) <= 2:
+        if not ha_comando(frase_udita):
             parla("Sì Signore?")
-            comando = ascolta_dinamico()
+            comando = ascolta_dinamico(comando=True)
             if not comando:
                 parla("Non ho udito alcun comando, Signore.")
                 return False
@@ -1472,13 +1650,16 @@ def gestisci_attivazione(frase_udita):
 def gestisci_parla_ora():
     """Tocco sulla barra di stato: ascolta subito il comando, senza wake word."""
     global HUD_STATO
+    global HUD_TESTO
     PARLA_ORA.clear()
-    HUD_STATO = "WAKE WORD RILEVATA"
+    HUD_STATO = "IN ASCOLTO"
+    HUD_TESTO = "Parli pure, Signore."
     os.system("termux-vibrate -d 100 > /dev/null 2>&1")
     with LETTORE.ducking(DUCKING):
-        comando = ascolta_dinamico()
+        comando = ascolta_dinamico(comando=True)
         if not comando:
             HUD_STATO = "IN ATTESA"
+            HUD_TESTO = TESTO_DEFAULT
             return False
         if _e_spegnimento(comando):
             spegni_sistemi()
@@ -1558,5 +1739,57 @@ def main():
                 return
 
 
+def calibra_microfono(secondi_silenzio=3, secondi_voce=6):
+    """Aiuta a regolare GUADAGNO_MIC e SOGLIA_VOCE: misura il silenzio e la tua voce alla distanza normale."""
+    avvia_server_audio()
+
+    def misura(secondi, messaggio):
+        print(f"\n{messaggio}")
+        proc = subprocess.Popen(["parecord", "--channels=1", "--rate=16000", "--format=s16le", "--raw"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        valori, fine = [], time.time() + secondi
+        try:
+            while time.time() < fine:
+                data = proc.stdout.read(1024)
+                if not data:
+                    break
+                data = data[:len(data) // 2 * 2]
+                if not data:
+                    continue
+                c = struct.unpack(f"{len(data) // 2}h", data)
+                rms = math.sqrt(sum(x * x for x in c) / len(c))
+                valori.append(rms)
+                print("\r" + ("#" * min(60, int(rms / 100))).ljust(62) + f"{int(rms):6d}", end="", flush=True)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1)
+            except Exception:
+                proc.kill()
+        print()
+        return valori
+
+    silenzio = misura(secondi_silenzio, f"1/2  Resta in silenzio per {secondi_silenzio} secondi...")
+    voce = misura(secondi_voce, f"2/2  Ora parla per {secondi_voce} secondi, alla distanza a cui stai di solito "
+                                "(es. \"Jarvis che ore sono, metti la radio, imposta un timer\")...")
+    if len(silenzio) < 5 or len(voce) < 5:
+        print("\nNon ho ricevuto abbastanza audio dal microfono. Controlla che pulseaudio sia attivo.")
+        return None
+    rumore = statistics.median(silenzio)
+    voce_ord = sorted(voce)
+    alta = voce_ord[int(len(voce_ord) * 0.9)]
+    guadagno = round(max(1.0, min(10.0, 3000 / max(alta, 1))), 1)
+    soglia = int(round(max(rumore * guadagno * 3, alta * guadagno * 0.15), -1))
+    print(f"\nSilenzio: livello {int(rumore)} | La tua voce: livello {int(alta)} (senza guadagno)")
+    print("\nAggiungi (o aggiorna) in config.py:\n")
+    print(f"GUADAGNO_MIC = {guadagno}")
+    print(f"SOGLIA_VOCE = {max(soglia, 100)}")
+    print("\nPoi riavvia Jarvis. Se ti taglia ancora la frase prima della fine, aumenta GUADAGNO_MIC o TEMPO_SILENZIO_STOP (es. 2.0).")
+    return {"rumore": rumore, "voce": alta, "guadagno": guadagno, "soglia": max(soglia, 100)}
+
+
 if __name__ == "__main__":
-    main()
+    if "--calibra" in sys.argv:
+        calibra_microfono()
+    else:
+        main()

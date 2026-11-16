@@ -63,8 +63,28 @@ def youtube_disponibile():
 
 
 def sorgente_youtube(query, n=5):
-    """mpv espande la ricerca in una lista di n risultati: "prossima" passa al successivo."""
+    """Ricerca affidata a mpv (piu' lenta): serve solo se cerca_youtube() non funziona."""
     return f"ytdl://ytsearch{n}:{query}"
+
+
+def cerca_youtube(query, n=8, run=subprocess.run, timeout=25):
+    """[(id, titolo)] con yt-dlp --flat-playlist: legge solo l'elenco dei risultati, e' molto piu' veloce."""
+    try:
+        r = run(["yt-dlp", "--flat-playlist", "--no-warnings", "--print", "%(id)s|||%(title)s", f"ytsearch{n}:{query}"],
+                capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    ris = []
+    for riga in (getattr(r, "stdout", "") or "").splitlines():
+        if "|||" in riga:
+            vid, titolo = riga.split("|||", 1)
+            if vid.strip():
+                ris.append((vid.strip(), titolo.strip()))
+    return ris
+
+
+def url_youtube(vid):
+    return f"https://www.youtube.com/watch?v={vid}"
 
 
 def trova_musica(cartelle, max_file=300):
@@ -260,8 +280,10 @@ class Lettore:
 
     def stato(self):
         if not self.attivo():
-            return {"attiva": False, "pausa": False, "titolo": None}
-        return {"attiva": True, "pausa": self.in_pausa(), "titolo": self.titolo()}
+            return {"attiva": False, "pausa": False, "titolo": None, "volume": None}
+        v = self.volume()
+        return {"attiva": True, "pausa": self.in_pausa(), "titolo": self.titolo(),
+                "volume": int(round(v)) if v is not None else None}
 
     # -- ducking ----------------------------------------------------------------------------------
     def abbassa(self, fattore=0.25):
