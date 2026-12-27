@@ -132,12 +132,39 @@ Il modello AI è configurato con un system prompt dettagliato che definisce il c
 
 ---
 
+## 🌍 Lingue: italiano e inglese
+
+Imposta in `config.py`:
+
+```python
+LINGUA = "en"   # "it" (default) oppure "en"
+```
+
+Oppure cambiala a voce: *"Jarvis, parla inglese"* / *"Jarvis, speak Italian"*. La scelta a voce resta anche dopo il riavvio, finché non modifichi `LINGUA` in `config.py`.
+
+Cambiano comandi, riconoscimento vocale, wake word, voce, personalità, meteo e interfaccia. I titoli degli eventi del calendario restano come li hai scritti.
+
+**Voce britannica:** in inglese Jarvis usa `en-GB-RyanNeural` tramite `edge-tts` (servizio Microsoft non ufficiale, gratuito):
+
+```bash
+python -m pip install edge-tts
+```
+
+Se non è installato o non risponde, usa la voce britannica di gTTS. Per cambiare voce: `VOCE_EN = "en-GB-ThomasNeural"`.
+
+**Esempi in inglese:** *"what time is it"*, *"set a pasta timer for ten minutes"*, *"how much time is left"*, *"wake me at half past seven"*, *"set an alarm at 7 every weekday"*, *"play Queen"*, *"play radio deejay"*, *"turn it down"*, *"I'm heading out"*, *"wake up, daddy's home"*, *"shut down"*.
+
+Per aggiungere un'altra lingua serve un nuovo file in `lingue/` con le stesse funzioni di `en.py`.
+
+---
+
 ## 📂 Struttura del Progetto
 
 ```
 J.A.R.V.I.S._AI_Assistent/
 ├── jarvis.py       # Script principale: AI, audio, HUD, collegamento di tutto
 ├── comandi.py      # Riconoscimento locale dei comandi in italiano
+├── lingue/         # it.py e en.py: frasi, voce, comandi di ogni lingua
 ├── musica.py       # Lettore mpv, radio, YouTube, suoneria, tasti di sistema
 ├── promemoria.py   # Timer e sveglie persistenti
 ├── riposo.py       # Modalità riposo: notte automatica e riposo manuale

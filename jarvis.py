@@ -19,8 +19,10 @@ from collections import deque
 from datetime import datetime, timedelta, time as dtime
 from flask import Flask, jsonify, Response, request
 from gtts import gTTS
+import asyncio
 
 import comandi
+import lingue
 import musica
 import promemoria
 import riposo
@@ -54,7 +56,6 @@ SNOOZE_MIN = int(getattr(config, "SNOOZE_MIN", 10))              # minuti di "ri
 # Riposo: la "notte" automatica (di default 00:00-08:00) e il riposo manuale ("Jarvis, sto uscendo")
 NOTTE_INIZIO = int(getattr(config, "NOTTE_INIZIO", 0))
 NOTTE_FINE = int(getattr(config, "NOTTE_FINE", 8))
-LINGUE_RIPOSO = ("it-IT", "en-US")   # da riposo si ascolta anche in inglese: "wake up, daddy's home"
 # Groq cambia spesso i modelli (compound-mini e' stato spento il 21/09/2026): tienilo in config.py
 GROQ_MODEL = getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -87,43 +88,53 @@ def adesso():
     return datetime.now(LOCALE_TZ)
 
 
-GIORNI_IT = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
-MESI_IT = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio",
-           "agosto", "settembre", "ottobre", "novembre", "dicembre"]
-
-
 def data_ora_it():
-    n = adesso()
-    return f"{GIORNI_IT[n.weekday()]} {n.day} {MESI_IT[n.month - 1]} {n.year}, ore {n:%H:%M}"
-
-
-# Alias wake word (confronto a parole intere, vedi RE_JARVIS)
-ALIAS_JARVIS = [
-    "jarvis", "giarvis", "iarvis",
-    "service", "servis", "services",
-    "travis", "davis", "mavis", "harvest",
-    "svegliati", "computer", "assistente"
-]
-
-# Alias comando di spegnimento
-ALIAS_SPEGNITI = [
-    "spegniti", "spegneti", "spegni ti",
-    "shutdown", "shut down", "esci",
-    "chiudi tutto", "termina", "addio"
-]
+    return L.data_ora(adesso())
 
 
 def _compila(alias):
     return re.compile(r"\b(?:" + "|".join(re.escape(a) for a in alias) + r")\b")
 
 
-RE_JARVIS = _compila(ALIAS_JARVIS)
-RE_SPEGNITI = _compila(ALIAS_SPEGNITI)
-
-# Testo di default
-TESTO_DEFAULT = "Sistemi Online. Sono a sua piena disposizione Signore."
+# Lingua: LINGUA in config.py ("it" o "en"), oppure l'ultima scelta a voce ("parla inglese")
+LINGUA_CONFIG = str(getattr(config, "LINGUA", "it")).strip().lower()[:2]
+FILE_LINGUA = os.path.join(DATI_DIR, "lingua.json")
 HUD_STATO = "INIZIALIZZAZIONE"
-HUD_TESTO = TESTO_DEFAULT
+
+
+def applica_lingua(codice):
+    """Cambia frasi, wake word, voce e comandi."""
+    global L, ALIAS_JARVIS, ALIAS_SPEGNITI, RE_JARVIS, RE_SPEGNITI, TESTO_DEFAULT, HUD_TESTO
+    L = lingue.carica(codice)
+    ALIAS_JARVIS, ALIAS_SPEGNITI = L.ALIAS_WAKE, L.ALIAS_SPEGNITI
+    RE_JARVIS, RE_SPEGNITI = _compila(ALIAS_JARVIS), _compila(ALIAS_SPEGNITI)
+    TESTO_DEFAULT = L.T["default"]
+    HUD_TESTO = TESTO_DEFAULT
+
+
+def lingua_salvata():
+    """La scelta fatta a voce vale finche' non cambi LINGUA in config.py."""
+    try:
+        with open(FILE_LINGUA, encoding="utf-8") as f:
+            dati = json.load(f)
+        if dati.get("config") == LINGUA_CONFIG:
+            return dati["lingua"]
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    return LINGUA_CONFIG
+
+
+def cambia_lingua(codice):
+    applica_lingua(codice)
+    try:
+        os.makedirs(DATI_DIR, exist_ok=True)
+        with open(FILE_LINGUA, "w", encoding="utf-8") as f:
+            json.dump({"lingua": L.CODICE, "config": LINGUA_CONFIG}, f)
+    except OSError:
+        pass
+
+
+applica_lingua(lingua_salvata())
 
 # Impostazioni audio
 # Microfono (provali con "python jarvis.py --calibra"): il guadagno amplifica l'audio prima di tutto il resto
@@ -378,7 +389,14 @@ body.notte #timers, body.notte #seconds { display: none; }
     <div><button onclick="inviaAzione('stop')">FERMA</button><button class="sec" onclick="inviaAzione('snooze')">RIMANDA</button></div>
 </div>
 <script>
+const TXT = __TESTI__;
 const $ = id => document.getElementById(id);
+document.documentElement.lang = TXT.locale.slice(0, 2);
+document.querySelector('#eventi-box .titolo span').textContent = TXT.eventi;
+$('barra-hint').textContent = TXT.tocca;
+document.querySelector('#squillo button').textContent = TXT.ferma;
+document.querySelector('#squillo button.sec').textContent = TXT.rimanda;
+$('pl-stato').textContent = TXT.musica;
 let DASH = null;
 
 function el(tag, cls, testo) {
@@ -407,7 +425,7 @@ function aggiornaOrologio() {
     $('hh').textContent = pad(now.getHours());
     $('mm').textContent = pad(now.getMinutes());
     $('seconds').textContent = pad(now.getSeconds());
-    const dataIt = o => now.toLocaleDateString('it-IT', o).toUpperCase();
+    const dataIt = o => now.toLocaleDateString(TXT.locale, o).toUpperCase();
     $('d-g').textContent = dataIt({ weekday: 'long' });
     $('d-m').textContent = dataIt({ day: 'numeric', month: 'long' });
     $('d-a').textContent = dataIt({ year: 'numeric' });
@@ -429,7 +447,7 @@ function renderMusica(m) {
         let artista = '', brano = nome;
         const k = nome.indexOf(' - ');
         if (!cerca && k > 0) { artista = nome.slice(0, k); brano = nome.slice(k + 3); }
-        $('pl-stato').textContent = cerca ? 'CERCO' : (m.pausa ? 'IN PAUSA' : (m.durata ? 'IN RIPRODUZIONE' : 'IN DIRETTA'));
+        $('pl-stato').textContent = cerca ? TXT.cerco : (m.pausa ? TXT.pausa : (m.durata ? TXT.riproduzione : TXT.diretta));
         $('pl-titolo').textContent = brano;
         $('pl-artista').textContent = artista;
         $('pl-eq').classList.toggle('in-pausa', cerca || !!m.pausa);
@@ -461,7 +479,7 @@ function aggiornaStato() {
     fetch('/data').then(r => r.json()).then(data => {
         // pagina vecchia (il server e' stato aggiornato): si ricarica da sola
         if (data.versione && VERSIONE_PAGINA.charAt(0) !== '_' && data.versione !== VERSIONE_PAGINA) { location.reload(); return; }
-        $('status').textContent = data.stato;
+        $('status').textContent = TXT.stati[data.stato] || data.stato;
         $('message').textContent = data.testo;
         renderSquillo(data.squillo);
         renderRiposo(data.riposo);
@@ -476,7 +494,7 @@ function aggiornaStato() {
     }).catch(() => {
         $('status').textContent = 'OFFLINE';
         $('status').style.color = '#ff4040';
-        $('message').textContent = 'Server non raggiungibile';
+        $('message').textContent = TXT.offline;
     });
 }
 
@@ -492,7 +510,7 @@ function parlaOra() {
     // feedback immediato: la barra si illumina e dice che sta ascoltando
     const b = $('barra');
     b.classList.add('toccato');
-    $('status').textContent = 'TI ASCOLTO...';
+    $('status').textContent = TXT.ascolto;
     setTimeout(() => b.classList.remove('toccato'), 900);
     fetch('/parla', { method: 'POST' }).catch(() => {});
 }
@@ -503,19 +521,19 @@ function aggiornaDash() {
 
 function tra(ms) {
     const m = Math.round(ms / 60000);
-    if (m < 1) return 'ora';
-    if (m < 60) return 'tra ' + m + ' min';
+    if (m < 1) return TXT.ora;
+    if (m < 60) return TXT.tra.replace('{t}', m + ' min');
     const h = Math.floor(m / 60), mm = m % 60;
-    if (h < 24) return 'tra ' + h + 'h' + (mm ? ' ' + pad(mm) + 'm' : '');
+    if (h < 24) return TXT.tra.replace('{t}', h + 'h' + (mm ? ' ' + pad(mm) + 'm' : ''));
     const g = Math.floor(h / 24), hh = h % 24;
-    return 'tra ' + g + 'g' + (hh ? ' ' + hh + 'h' : '');
+    return TXT.tra.replace('{t}', g + TXT.g + (hh ? ' ' + hh + 'h' : ''));
 }
 function etichettaGiorno(d) {
     const oggi = new Date(), dom = new Date();
     dom.setDate(oggi.getDate() + 1);
-    if (d.toDateString() === oggi.toDateString()) return 'OGGI';
-    if (d.toDateString() === dom.toDateString()) return 'DOMANI';
-    return d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
+    if (d.toDateString() === oggi.toDateString()) return TXT.oggi;
+    if (d.toDateString() === dom.toDateString()) return TXT.domani;
+    return d.toLocaleDateString(TXT.locale, { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase();
 }
 
 function renderEventi() {
@@ -524,18 +542,18 @@ function renderEventi() {
     info.textContent = '';
     info.className = 'agg';
     if (!DASH) return;
-    if (DASH.cal_stato === 'non_configurato') { box.appendChild(el('div', 'vuoto', 'Calendario non configurato')); return; }
-    if (DASH.cal_stato === 'caricamento') { box.appendChild(el('div', 'vuoto', 'Caricamento...')); return; }
+    if (DASH.cal_stato === 'non_configurato') { box.appendChild(el('div', 'vuoto', TXT.non_config)); return; }
+    if (DASH.cal_stato === 'caricamento') { box.appendChild(el('div', 'vuoto', TXT.caricamento)); return; }
     if (DASH.cal_stato === 'errore') {
-        info.textContent = DASH.cal_ts ? 'NON AGGIORNATO DA ' + Math.round(minutiFa(DASH.cal_ts)) + ' MIN' : 'ERRORE';
+        info.textContent = DASH.cal_ts ? TXT.non_agg.replace('{n}', Math.round(minutiFa(DASH.cal_ts))) : TXT.errore;
     } else if (DASH.cal_ts) {
         const t = new Date(DASH.cal_ts);
         info.className = 'agg ok';
-        info.textContent = 'AGG. ' + pad(t.getHours()) + ':' + pad(t.getMinutes());
+        info.textContent = TXT.agg + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes());
     }
     const now = new Date();
     const evs = (DASH.eventi || []).filter(e => new Date(e.fine) > now);
-    if (!evs.length) { box.appendChild(el('div', 'vuoto', 'Nessun impegno in programma')); return; }
+    if (!evs.length) { box.appendChild(el('div', 'vuoto', TXT.vuoto)); return; }
     let ultimo = '';
     for (const e of evs) {
         const ini = new Date(e.inizio), fin = new Date(e.fine);
@@ -545,9 +563,9 @@ function renderEventi() {
         const incorso = ini <= now && now < fin;
         const presto = !incorso && (ini - now) < 30 * 60000;
         const riga = el('div', 'ev' + (incorso ? ' incorso' : presto ? ' presto' : ''));
-        riga.appendChild(el('span', 'ev-ora' + (e.tutto_giorno ? ' tg' : ''), e.tutto_giorno ? 'GIORNATA' : pad(ini.getHours()) + ':' + pad(ini.getMinutes())));
+        riga.appendChild(el('span', 'ev-ora' + (e.tutto_giorno ? ' tg' : ''), e.tutto_giorno ? TXT.giornata : pad(ini.getHours()) + ':' + pad(ini.getMinutes())));
         riga.appendChild(el('span', 'ev-tit', e.titolo));
-        riga.appendChild(el('span', 'ev-tra', e.tutto_giorno ? '' : (incorso ? 'IN CORSO' : tra(ini - now))));
+        riga.appendChild(el('span', 'ev-tra', e.tutto_giorno ? '' : (incorso ? TXT.in_corso : tra(ini - now))));
         nuovi.push(riga);
         nuovi.forEach(n => box.appendChild(n));
         // si aggiungono eventi finche' c'e' spazio: il primo che non entra viene tolto e si ferma l'elenco
@@ -559,16 +577,16 @@ function renderEventi() {
 function renderMeteo() {
     const box = $('meteo');
     box.textContent = '';
-    box.appendChild(el('div', 'titolo', 'METEO'));
+    box.appendChild(el('div', 'titolo', TXT.meteo));
     const m = DASH && DASH.meteo;
-    if (!m) { box.appendChild(el('div', 'vuoto', 'Meteo non disponibile')); return; }
+    if (!m) { box.appendChild(el('div', 'vuoto', TXT.meteo_no)); return; }
     box.appendChild(el('span', 'm-temp', m.temp + '°'));
     box.appendChild(el('span', 'm-desc', m.desc));
     const det = el('div', 'm-det');
-    det.appendChild(el('span', '', 'MIN ' + m.min + '° · MAX ' + m.max + '°'));
-    if (m.pioggia !== null) det.appendChild(el('span', m.pioggia >= 50 ? 'warn' : '', 'PIOGGIA 6H ' + m.pioggia + '%'));
-    if (m.vento !== null) det.appendChild(el('span', m.vento >= 40 ? 'warn' : '', 'VENTO ' + m.vento + ' KM/H'));
-    if (minutiFa(DASH.meteo_ts) > 20) det.appendChild(el('span', 'warn', 'DATI NON AGGIORNATI'));
+    det.appendChild(el('span', '', TXT.min + ' ' + m.min + '° · ' + TXT.max + ' ' + m.max + '°'));
+    if (m.pioggia !== null) det.appendChild(el('span', m.pioggia >= 50 ? 'warn' : '', TXT.pioggia + ' ' + m.pioggia + '%'));
+    if (m.vento !== null) det.appendChild(el('span', m.vento >= 40 ? 'warn' : '', TXT.vento + ' ' + m.vento + ' KM/H'));
+    if (minutiFa(DASH.meteo_ts) > 20) det.appendChild(el('span', 'warn', TXT.vecchi));
     box.appendChild(det);
 }
 
@@ -581,11 +599,11 @@ function renderTimers() {
     voci.filter(x => x.p.tipo === 'timer').slice(0, 3).forEach(x => {
         const r = x.rest, s = r % 60, m = Math.floor(r % 3600 / 60), h = Math.floor(r / 3600);
         const t = (h ? h + ':' + pad(m) : pad(m)) + ':' + pad(s);
-        box.appendChild(el('div', '', 'TIMER ' + (x.p.nome ? x.p.nome.toUpperCase() + ' ' : '') + t));
+        box.appendChild(el('div', '', TXT.timer + ' ' + (x.p.nome ? x.p.nome.toUpperCase() + ' ' : '') + t));
     });
     voci.filter(x => x.p.tipo === 'sveglia').slice(0, 2).forEach(x => {
         const q = new Date(x.p.quando);
-        box.appendChild(el('div', '', 'SVEGLIA ' + pad(q.getHours()) + ':' + pad(q.getMinutes())));
+        box.appendChild(el('div', '', TXT.sveglia + ' ' + pad(q.getHours()) + ':' + pad(q.getMinutes())));
     });
 }
 
@@ -647,16 +665,21 @@ def senza_cache(risposta):
     return risposta
 
 
+def versione_pagina():
+    return f"{VERSIONE_HUD}-{L.CODICE}"   # cambiando lingua la pagina si ricarica
+
+
 @app.route('/')
 def index():
-    return Response(HTML_HUD.replace("__VERSIONE__", VERSIONE_HUD), mimetype='text/html')
+    pagina = HTML_HUD.replace("__VERSIONE__", versione_pagina()).replace("__TESTI__", json.dumps(L.UI))
+    return Response(pagina, mimetype='text/html')
 
 
 @app.route('/data')
 def get_data():
     voce = SQUILLO["voce"]
     return jsonify({'stato': HUD_STATO, 'testo': HUD_TESTO, 'riposo': RIPOSO.stato(),
-                    'musica': stato_musica(), 'versione': VERSIONE_HUD,
+                    'musica': stato_musica(), 'versione': versione_pagina(),
                     'squillo': {'testo': testo_squillo(voce)} if voce else None})
 
 
@@ -707,6 +730,8 @@ def get_dash():
                "meteo": CACHE["meteo"], "meteo_ts": CACHE["meteo_ts"]}
     out["eventi"] = [{"titolo": e["titolo"], "luogo": e["luogo"], "tutto_giorno": e["tutto_giorno"],
                       "inizio": e["inizio"].isoformat(), "fine": e["fine"].isoformat()} for e in eventi]
+    if out["meteo"] and "codice" in out["meteo"]:
+        out["meteo"] = dict(out["meteo"], desc=descrizione_meteo(out["meteo"]))
     out["promemoria"] = PROM.pubblico()
     out["musica"] = stato_musica()
     return jsonify(out)
@@ -804,16 +829,8 @@ def aggiorna_calendario():
         CACHE["cal_ts"] = ts.isoformat() if ts else None
 
 
-CODICI_METEO = {
-    0: "sereno", 1: "prevalentemente sereno", 2: "parzialmente nuvoloso", 3: "coperto",
-    45: "nebbia", 48: "nebbia con brina", 51: "pioviggine leggera", 53: "pioviggine",
-    55: "pioviggine intensa", 56: "pioviggine gelata", 57: "pioviggine gelata",
-    61: "pioggia debole", 63: "pioggia", 65: "pioggia forte", 66: "pioggia gelata",
-    67: "pioggia gelata forte", 71: "neve debole", 73: "neve", 75: "neve forte",
-    77: "nevischio", 80: "rovesci deboli", 81: "rovesci", 82: "rovesci violenti",
-    85: "rovesci di neve", 86: "forti rovesci di neve", 95: "temporale",
-    96: "temporale con grandine", 99: "temporale con forte grandine",
-}
+def descrizione_meteo(m):
+    return L.METEO.get(m.get("codice"), L.METEO_ALTRO)
 
 
 def scarica_meteo():
@@ -836,7 +853,8 @@ def scarica_meteo():
     vento = [v for v in vento if v is not None]
     return {
         "temp": round(j["current"]["temperature_2m"]),
-        "desc": CODICI_METEO.get(j["current"]["weather_code"], "variabile"),
+        "codice": j["current"]["weather_code"],
+        "desc": L.METEO.get(j["current"]["weather_code"], L.METEO_ALTRO),
         "min": round(j["daily"]["temperature_2m_min"][0]),
         "max": round(j["daily"]["temperature_2m_max"][0]),
         "pioggia": int(max(pioggia)) if pioggia else None,
@@ -875,16 +893,7 @@ def thread_dati():
 
 
 def _giorno_relativo(dt):
-    delta = (dt.date() - adesso().date()).days
-    if delta <= 0:
-        return "oggi"
-    if delta == 1:
-        return "domani"
-    if delta == 2:
-        return "dopodomani"
-    if delta < 7:
-        return GIORNI_IT[dt.weekday()]
-    return f"{dt.day} {MESI_IT[dt.month - 1]}"
+    return L.giorno_relativo(dt, adesso().date())
 
 
 def riepilogo_contesto():
@@ -893,11 +902,10 @@ def riepilogo_contesto():
         stato = CACHE["cal_stato"]
         eventi = list(CACHE["eventi"])
         meteo = CACHE["meteo"]
-    righe = []
     if stato == "non_configurato":
-        righe.append("[CALENDARIO: non configurato]")
+        righe = [L.contesto_calendario("non_configurato", [], GIORNI_AVANTI, False, False)]
     elif stato == "caricamento" or (stato == "errore" and not eventi):
-        righe.append("[CALENDARIO: non disponibile al momento]")
+        righe = [L.contesto_calendario("non_disponibile", [], GIORNI_AVANTI, False, False)]
     else:
         ora = adesso()
         voci = []
@@ -906,20 +914,13 @@ def riepilogo_contesto():
                 continue
             titolo = e["titolo"][:60]
             if e["tutto_giorno"]:
-                voci.append(f"{_giorno_relativo(max(e['inizio'], ora))} tutto il giorno: {titolo}")
+                voci.append((_giorno_relativo(max(e["inizio"], ora)), None, titolo))
             else:
-                voci.append(f"{_giorno_relativo(e['inizio'])} {e['inizio']:%H:%M}: {titolo}")
-        if len(eventi) > EVENTI_PER_IL_MODELLO:
-            voci.append("altri eventi più avanti")
-        nota = " (dati non aggiornati)" if stato == "errore" else ""
-        righe.append(f"[CALENDARIO prossimi eventi in ordine, fino a {GIORNI_AVANTI} giorni" + nota + ": " + ("; ".join(voci) if voci else "nessun impegno") + "]")
+                voci.append((_giorno_relativo(e["inizio"]), f"{e['inizio']:%H:%M}", titolo))
+        righe = [L.contesto_calendario("ok", voci, GIORNI_AVANTI, len(eventi) > EVENTI_PER_IL_MODELLO, stato == "errore")]
     if meteo:
-        parti = [f"{meteo['temp']} gradi", meteo["desc"], f"minima {meteo['min']}", f"massima {meteo['max']}"]
-        if meteo["pioggia"] is not None:
-            parti.append(f"probabilità di pioggia fino al {meteo['pioggia']}% nelle prossime 6 ore")
-        if meteo["vento"] is not None:
-            parti.append(f"vento fino a {meteo['vento']} km/h")
-        righe.append("[METEO locale: " + ", ".join(parti) + "]")
+        desc = descrizione_meteo(meteo) if "codice" in meteo else meteo["desc"]
+        righe.append(L.contesto_meteo(meteo, desc))
     return "\n".join(righe)
 
 
@@ -949,10 +950,8 @@ def vibra(ms=500):
 
 
 def testo_squillo(voce):
-    if voce["tipo"] == "timer":
-        return "TIMER " + (voce["nome"].upper() + " " if voce.get("nome") else "") + "SCADUTO"
-    q = datetime.fromisoformat(voce["quando"])
-    return f"SVEGLIA {q:%H:%M}" + (" - " + voce["nome"].upper() if voce.get("nome") else "")
+    ora = "" if voce["tipo"] == "timer" else f"{datetime.fromisoformat(voce['quando']):%H:%M}"
+    return L.testo_squillo(voce["tipo"], voce.get("nome"), ora)
 
 
 def avvia_squillo(voce):
@@ -1020,10 +1019,10 @@ def controlla_promemoria(annunciati):
         if 30 < secondi <= 900 and base + ("pre",) not in annunciati:
             annunciati.add(base + ("pre",))
             minuti = max(1, round(secondi / 60))
-            ANNUNCI.put(f"Signore, tra {minuti} minuti ha: {ev['titolo']}.")
+            ANNUNCI.put(L.T["evento_tra"].format(minuti=minuti, titolo=ev["titolo"]))
         elif -60 <= secondi <= 30 and base + ("ora",) not in annunciati:
             annunciati.add(base + ("ora",))
-            ANNUNCI.put(f"Signore, è l'ora di: {ev['titolo']}.")
+            ANNUNCI.put(L.T["evento_ora"].format(titolo=ev["titolo"]))
     if len(annunciati) > 500:
         annunciati.clear()
 
@@ -1076,6 +1075,19 @@ def lancia_applicazione(pacchetto):
     print(f"[SYSTEM] Lancio app: {pacchetto}")
 
 
+def sintetizza(testo, file_mp3):
+    """Voce neurale (edge-tts) se la lingua ne ha una, altrimenti o in caso di errore gTTS."""
+    voce = getattr(config, f"VOCE_{L.CODICE.upper()}", L.VOCE_EDGE)
+    if voce:
+        try:
+            import edge_tts
+            asyncio.run(asyncio.wait_for(edge_tts.Communicate(testo, voce).save(file_mp3), 15))
+            return
+        except Exception as e:
+            print(f"[TTS] voce {voce} non disponibile ({type(e).__name__}), uso gTTS")
+    gTTS(text=testo, **L.TTS_GTTS).save(file_mp3)
+
+
 def parla(testo):
     global HUD_STATO, HUD_TESTO
     if not testo:
@@ -1095,8 +1107,7 @@ def parla(testo):
     file_mp3 = "google_voice.mp3"
 
     try:
-        tts = gTTS(text=testo_pulito, lang='it')
-        tts.save(file_mp3)
+        sintetizza(testo_pulito, file_mp3)
 
         if os.path.exists(file_mp3):
             subprocess.run(["mpv", "--no-terminal", file_mp3],
@@ -1137,7 +1148,7 @@ def soglia_corrente():
     return min(6000, max(SOGLIA_RUMORE, min(RMS_RECENTI) * 2.5))
 
 
-def trascrivi(nome_file, lingue=("it-IT",)):
+def trascrivi(nome_file, lingue_stt=None):
     """Testo sentito nel file: una trascrizione per lingua, unite da " ; "."""
     recognizer = sr.Recognizer()
     try:
@@ -1146,7 +1157,7 @@ def trascrivi(nome_file, lingue=("it-IT",)):
     except Exception:
         return ""
     testi = []
-    for lingua in lingue:
+    for lingua in lingue_stt or (L.STT,):
         try:
             testi.append(recognizer.recognize_google(audio_data, language=lingua).lower())
         except Exception:
@@ -1154,7 +1165,7 @@ def trascrivi(nome_file, lingue=("it-IT",)):
     return " ; ".join(testi)
 
 
-def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",), comando=False):
+def ascolta_dinamico(nome_file="mic_monitor.wav", lingue_stt=None, comando=False):
     """comando=True: sto ascoltando un comando (dopo wake word o tocco), non aspettando la wake word."""
     global HUD_STATO
 
@@ -1237,7 +1248,7 @@ def ascolta_dinamico(nome_file="mic_monitor.wav", lingue=("it-IT",), comando=Fal
         wf.writeframes(normalizza_picco(frames))
 
     t_stt = time.time()
-    testo = trascrivi(nome_file, lingue)
+    testo = trascrivi(nome_file, lingue_stt)
     print(f"\n[TEMPI] riconoscimento vocale {time.time() - t_stt:.1f} s")
     return testo
 
@@ -1283,18 +1294,18 @@ def _registra_scambio(domanda, risposta):
 def _errore_groq_parlato(codice):
     """Messaggio parlato in base al motivo reale dell'errore (il dettaglio resta nel terminale)."""
     if codice == 429:
-        return "Ho raggiunto il limite di richieste, Signore. Riprovi tra un minuto."
+        return L.T["limite"]
     if codice in (401, 403):
-        return "La mia chiave di accesso non risulta valida, Signore."
+        return L.T["chiave"]
     if codice == 404:
-        return "Il modello configurato non è più disponibile, Signore."
-    return "I server neurali richiedono manutenzione, Signore."
+        return L.T["modello"]
+    return L.T["server"]
 
 
 def chiedi_a_groq(domanda):
     global HUD_STATO, HUD_TESTO
     HUD_STATO = "ELABORAZIONE..."
-    HUD_TESTO = f"Analisi: {domanda}..."
+    HUD_TESTO = L.T["analisi"].format(q=domanda)
 
     headers = {
         'Content-Type': 'application/json',
@@ -1305,8 +1316,8 @@ def chiedi_a_groq(domanda):
         CRONOLOGIA.clear()
 
     user_content = (f"[SYSTEM DATA: {data_ora_it()}] [SYSTEM APPS: {json.dumps(LISTA_APP)}]\n"
-                    f"{riepilogo_contesto()}\n\nDomanda: {domanda}")
-    sistema = {"role": "system", "content": SYSTEM_PROMPT}
+                    f"{riepilogo_contesto()}\n\n{L.DOMANDA}: {domanda}")
+    sistema = {"role": "system", "content": L.SYSTEM_PROMPT or SYSTEM_PROMPT}
     utente = {"role": "user", "content": user_content}
 
     # gpt-oss e' un modello a ragionamento: i token di ragionamento contano nel limite,
@@ -1328,7 +1339,7 @@ def chiedi_a_groq(domanda):
             print("[GROQ] 413, riprovo senza ricerca web e senza cronologia...")
             payload.pop("tools", None)
             utente_senza_web = {"role": "user", "content": user_content +
-                                "\n[Ricerca web momentaneamente non disponibile: se serve un dato in tempo reale, dillo.]"}
+                                "\n" + L.SENZA_WEB}
             payload["messages"] = [sistema, utente_senza_web]
             r = requests.post(URL_GROQ, headers=headers, data=json.dumps(payload), timeout=30)
 
@@ -1337,7 +1348,7 @@ def chiedi_a_groq(domanda):
             risposta = (scelta['message'].get('content') or "").strip()
             if not risposta:
                 print(f"[GROQ] risposta vuota, finish_reason={scelta.get('finish_reason')}")
-                return "Non sono riuscito a formulare una risposta, Signore."
+                return L.T["vuota"]
             _registra_scambio(domanda, risposta)
             return risposta
 
@@ -1346,7 +1357,7 @@ def chiedi_a_groq(domanda):
 
     except Exception as e:
         print(f"[ERRORE CONNESSIONE]: {e}")
-        return "Sono Offline."
+        return L.T["offline"]
 
 
 def gestisci_risposta_e_comandi(risposta_completa):
@@ -1365,14 +1376,9 @@ def gestisci_risposta_e_comandi(risposta_completa):
 
 
 def _quando_parlato(q):
-    delta = (q.date() - adesso().date()).days
-    if delta == 0:
-        return "oggi"
-    if delta == 1:
-        return "domani"
-    if delta == 2:
-        return "dopodomani"
-    return f"{GIORNI_IT[q.weekday()]} {q.day} {MESI_IT[q.month - 1]}"
+    if (q.date() - adesso().date()).days <= 2:
+        return _giorno_relativo(q)
+    return f"{L.GIORNI[q.weekday()]} {q.day} {L.MESI[q.month - 1]}"
 
 
 FILE_CACHE_RADIO = os.path.join(DATI_DIR, "radio.json")
@@ -1494,40 +1500,34 @@ def esegui_intent(i):
     adesso_ = adesso()
 
     if t == "ora":
-        h, m = adesso_.hour, adesso_.minute
-        if (h, m) == (0, 0):
-            return "È mezzanotte, Signore."
-        if h == 1:
-            return "È l'una" + (f" e {m}" if m else "") + ", Signore."
-        return f"Sono le {h}" + (f" e {m}" if m else "") + ", Signore."
+        return L.ora_parlata(adesso_.hour, adesso_.minute)
     if t == "data":
-        return f"Oggi è {GIORNI_IT[adesso_.weekday()]} {adesso_.day} {MESI_IT[adesso_.month - 1]} {adesso_.year}, Signore."
+        return L.data_parlata(adesso_)
+    if t == "lingua":
+        cambia_lingua(i["codice"])
+        CRONOLOGIA.clear()
+        return L.T["lingua"]
 
     # --- timer ---
     if t == "timer":
         v = PROM.aggiungi_timer(i["secondi"], i.get("nome"))
-        nome = f" {v['nome']}" if v.get("nome") else ""
-        return f"Timer{nome} di {comandi.durata_parlata(v['durata'])} impostato."
+        return L.timer_impostato(v.get("nome"), v["durata"])
     if t == "timer_quanto":
         timer = PROM.quanto_manca()
         if not timer:
-            return "Non ci sono timer attivi, Signore."
-        parti = [(f"{v['nome']}: " if v.get("nome") else "") + comandi.durata_parlata(sec) for v, sec in timer]
-        if len(timer) == 1:
-            v = timer[0][0]
-            return f"Al timer{' ' + v['nome'] if v.get('nome') else ''} mancano {comandi.durata_parlata(timer[0][1])}."
-        return "Timer attivi. " + ". ".join(parti) + "."
+            return L.T["nessun_timer"]
+        return L.timer_manca([(v.get("nome"), sec) for v, sec in timer])
     if t == "timer_cancella":
         timer = PROM.elenco("timer")
         if not timer:
-            return "Non ci sono timer da cancellare, Signore."
+            return L.T["nessun_timer_canc"]
         if i.get("nome"):
             n = PROM.cancella(tipo="timer", nome=i["nome"])
-            return "Timer cancellato." if n else f"Non trovo un timer {i['nome']}, Signore."
+            return L.T["timer_cancellato"] if n else L.T["timer_non_trovo"].format(nome=i["nome"])
         if i.get("tutti") or len(timer) == 1:
             n = PROM.cancella(tipo="timer", tutti=True)
-            return "Timer cancellato." if n == 1 else "Timer cancellati."
-        return "Ho più timer attivi, Signore: dica quale, oppure cancelli tutti i timer."
+            return L.T["timer_cancellato" if n == 1 else "timer_cancellati"]
+        return L.T["timer_quale"]
 
     # --- sveglie ---
     if t == "sveglia":
@@ -1535,45 +1535,45 @@ def esegui_intent(i):
         if i.get("giorni"):
             ore = comandi.ore_ricorrente(i["ore"], i["qual"])
             PROM.aggiungi_sveglia(ore, i["minuti"], giorni=i["giorni"], azione=azione)
-            return f"Sveglia impostata per {comandi.orario_parlato(ore, i['minuti'])}, {comandi.giorni_parlati(i['giorni'])}."
+            return L.sveglia_ricorrente(ore, i["minuti"], i["giorni"])
         quando = comandi.istante_sveglia(i["ore"], i["minuti"], i["qual"], adesso_, data=i.get("data"), weekday=i.get("weekday"))
         PROM.aggiungi_sveglia(quando.hour, quando.minute, None, azione, quando=quando)
-        return f"Sveglia impostata per {comandi.orario_parlato(quando.hour, quando.minute)}, {_quando_parlato(quando)}."
+        return L.sveglia_impostata(quando.hour, quando.minute, _quando_parlato(quando))
     if t == "sveglia_tra":
         azione = {"radio": i["radio"]} if i.get("radio") is not None else None
         PROM.aggiungi_sveglia_tra(i["secondi"], azione)
-        return f"Sveglia impostata tra {comandi.durata_parlata(i['secondi'])}."
+        return L.sveglia_tra(i["secondi"])
     if t == "sveglie_elenco":
         voci = PROM.elenco("sveglia")
         if not voci:
-            return "Non ci sono sveglie attive, Signore."
+            return L.T["nessuna_sveglia"]
         parti = []
         for v in voci:
             q = datetime.fromisoformat(v["quando"])
-            quando = comandi.giorni_parlati(v["giorni"]) if v.get("giorni") else _quando_parlato(q)
-            parti.append(f"{comandi.orario_parlato(q.hour, q.minute)}, {quando}")
-        return ("Una sveglia: " if len(parti) == 1 else f"{len(parti)} sveglie: ") + ". ".join(parti) + "."
+            quando = L.giorni_parlati(v["giorni"]) if v.get("giorni") else _quando_parlato(q)
+            parti.append((q.hour, q.minute, quando))
+        return L.elenco_sveglie(parti)
     if t == "sveglia_cancella":
         voci = PROM.elenco("sveglia")
         if not voci:
-            return "Non ci sono sveglie da cancellare, Signore."
+            return L.T["nessuna_sveglia_canc"]
         if i.get("ore") is not None:
             n = PROM.cancella(tipo="sveglia", ore=i["ore"], minuti=i["minuti"], qual=i.get("qual"))
-            return "Sveglia cancellata." if n else "Non trovo una sveglia a quell'ora, Signore."
+            return L.T["sveglia_cancellata" if n else "sveglia_non_trovo"]
         if i.get("tutte") or len(voci) == 1:
             n = PROM.cancella(tipo="sveglia", tutti=True)
-            return "Sveglia cancellata." if n == 1 else "Sveglie cancellate."
-        return "Ho più sveglie attive, Signore: dica a che ora, oppure cancelli tutte le sveglie."
+            return L.T["sveglia_cancellata" if n == 1 else "sveglie_cancellate"]
+        return L.T["sveglia_quale"]
 
     # --- riposo ---
     if t == "riposo_entra":
         RIPOSO.entra()
         if _musica_attiva():
             LETTORE.stop()
-        return "A più tardi, Signore. Entro in modalità riposo."
+        return L.T["riposo"]
     if t == "riposo_esci":
         if RIPOSO.stato() is None:
-            return "Sono già sveglio, Signore."
+            return L.T["gia_sveglio"]
         RIPOSO.esci()
         return benvenuto()
 
@@ -1587,8 +1587,8 @@ def esegui_intent(i):
     if t == "snooze":
         minuti = i.get("minuti") or SNOOZE_MIN
         if rimanda_squillo(minuti):
-            return f"Rimando di {minuti} minuti."
-        return "Non c'è nessuna sveglia che suona, Signore."
+            return L.T["rimando"].format(minuti=minuti)
+        return L.T["niente_suona"]
 
     # --- controllo della musica ---
     if t in ("musica_pausa", "musica_riprendi", "musica_prossima", "musica_precedente", "musica_stop"):
@@ -1597,7 +1597,7 @@ def esegui_intent(i):
             ok = {"pausa": LETTORE.pausa, "riprendi": LETTORE.riprendi, "prossima": LETTORE.prossima,
                   "precedente": LETTORE.precedente, "stop": LETTORE.stop}[nome]()
             if not ok and nome in ("prossima", "precedente"):
-                return "Non c'è un altro brano in lista, Signore."
+                return L.T["nessun_brano"]
             return ""
         if musica.tasto_sistema(nome, ADB_DISPOSITIVO):  # per esempio Amazon Music
             return ""
@@ -1614,15 +1614,15 @@ def esegui_intent(i):
     if t == "musica_cosa":
         st = LETTORE.stato()
         if st["attiva"] and st["titolo"]:
-            return f"Sta suonando {st['titolo']}, Signore."
-        return "Non c'è nulla in riproduzione che io possa vedere, Signore."
+            return L.T["suona"].format(titolo=st["titolo"])
+        return L.T["non_suona"]
 
     # --- avvio della musica ---
     if t == "radio":
         nome = i.get("nome") or RADIO_PREFERITA
         if not nome:
-            return "Quale radio vuole ascoltare, Signore?"
-        _in_background(f"radio {nome}", lambda: riproduci_radio(nome), f"Non riesco a trovare la radio {nome}, Signore.")
+            return L.T["quale_radio"]
+        _in_background(f"radio {nome}", lambda: riproduci_radio(nome), L.T["radio_no"].format(nome=nome))
         return ""
     if t == "musica_locale":
         def locale():
@@ -1630,11 +1630,11 @@ def esegui_intent(i):
             if files and LETTORE.riproduci_lista(files, titolo="La mia musica"):
                 return True
             return bool(RADIO_PREFERITA and riproduci_radio(RADIO_PREFERITA))
-        _in_background("la tua musica", locale, "Non ho musica sulla tablet né una radio preferita, Signore. Provi con: metti radio deejay.")
+        _in_background(L.T["tua_musica"], locale, L.T["niente_musica"])
         return ""
     if t == "cerca_musica":
         if not MUSICA_YOUTUBE or not musica.youtube_disponibile():
-            return "Per cercare musica su internet serve yt-dlp, Signore."
+            return L.T["serve_ytdlp"]
         q = i["query"]
 
         def youtube():
@@ -1652,7 +1652,7 @@ def esegui_intent(i):
             if risultati:
                 return LETTORE.riproduci_lista([musica.url_youtube(v) for v, _ in risultati], titolo=risultati[0][1])
             return LETTORE.riproduci(musica.sorgente_youtube(q), titolo=q)  # ultimo ripiego: ricerca affidata a mpv
-        _in_background(q, youtube, "Non riesco ad avviare la musica, Signore.")
+        _in_background(q, youtube, L.T["musica_no"])
         return ""
 
     # --- apri app ---
@@ -1666,24 +1666,17 @@ def esegui_intent(i):
     return None
 
 
-def _alle(h, m):
-    if (h, m) == (0, 0):
-        return "a mezzanotte"
-    return ("all'una" if h == 1 else f"alle {h}") + (f" e {m}" if m else "")
-
-
 def benvenuto():
     """Il saluto al ritorno ("wake up, daddy's home"), con il prossimo impegno se c'e'."""
-    testo = "Bentornato a casa, Signore."
     ora = adesso()
     with LOCK_CACHE:
         futuri = [e for e in CACHE["eventi"] if e["inizio"] > ora]
-    if futuri:
-        e = futuri[0]
-        quando = _giorno_relativo(e["inizio"])
-        testo += f" Il prossimo impegno è {e['titolo']}, {quando}"
-        testo += "." if e["tutto_giorno"] else f" {_alle(e['inizio'].hour, e['inizio'].minute)}."
-    return testo
+    if not futuri:
+        return L.benvenuto()
+    e = futuri[0]
+    tutto = e["tutto_giorno"]
+    return L.benvenuto((e["titolo"], _giorno_relativo(e["inizio"]),
+                        None if tutto else e["inizio"].hour, None if tutto else e["inizio"].minute))
 
 
 def risveglia():
@@ -1695,13 +1688,13 @@ def risveglia():
 def rispondi(testo):
     """Un comando detto a voce: prima il riconoscimento locale (istantaneo), poi il modello."""
     global HUD_STATO, HUD_TESTO
-    HUD_TESTO = f"Comando: {testo}"
+    HUD_TESTO = L.T["comando"].format(q=testo)
     try:
-        intent = comandi.interpreta(testo, app_note=tuple(LISTA_APP))
+        intent = L.interpreta(testo, app_note=tuple(LISTA_APP))
         risposta = esegui_intent(intent) if intent else None
     except Exception as e:
         print(f"[COMANDO] errore: {type(e).__name__}: {e}")
-        risposta = "Non sono riuscito a eseguire il comando, Signore."
+        risposta = L.T["errore_comando"]
     if risposta is not None:
         if risposta:
             parla(risposta)
@@ -1712,20 +1705,19 @@ def rispondi(testo):
     gestisci_risposta_e_comandi(chiedi_a_groq(testo))
 
 
-_PAROLE_VUOTE = {"ehi", "ehy", "hey", "ok", "senti", "ciao", "buongiorno", "buonasera"}
 
 
 def ha_comando(frase):
     """True se, tolta la wake word, resta qualcosa da eseguire ("jarvis stop", "jarvis pausa"); False per il solo "Jarvis"."""
     resto = RE_JARVIS.sub(" ", frase)
-    return any(p not in _PAROLE_VUOTE for p in resto.split())
+    return any(p not in L.PAROLE_VUOTE for p in resto.split())
 
 
 def _e_spegnimento(frase):
     """Spegnimento vocale ("esci", "shutdown"...), tranne le frasi di riposo come "esci dalla modalità riposo"."""
     if not RE_SPEGNITI.search(frase):
         return False
-    intent = comandi.interpreta(frase)
+    intent = L.interpreta(frase)
     return not (intent and intent["tipo"] in ("riposo_entra", "riposo_esci"))
 
 
@@ -1739,10 +1731,10 @@ def gestisci_attivazione(frase_udita):
     os.system("termux-vibrate -d 100 > /dev/null 2>&1")
     with LETTORE.ducking(DUCKING):  # la musica si abbassa mentre ascolto e rispondo
         if not ha_comando(frase_udita):
-            parla("Sì Signore?")
+            parla(L.T["si"])
             comando = ascolta_dinamico(comando=True)
             if not comando:
-                parla("Non ho udito alcun comando, Signore.")
+                parla(L.T["nessun_comando"])
                 return False
             if _e_spegnimento(comando):
                 spegni_sistemi()
@@ -1759,7 +1751,7 @@ def gestisci_parla_ora():
     global HUD_TESTO
     PARLA_ORA.clear()
     HUD_STATO = "IN ASCOLTO"
-    HUD_TESTO = "Parli pure, Signore."
+    HUD_TESTO = L.T["parli"]
     os.system("termux-vibrate -d 100 > /dev/null 2>&1")
     with LETTORE.ducking(DUCKING):
         comando = ascolta_dinamico(comando=True)
@@ -1779,9 +1771,9 @@ def spegni_sistemi():
     HUD_STATO = "SPEGNIMENTO"
     ferma_squillo()
     LETTORE.chiudi()
-    parla("Spengo i sistemi. È stato un piacere servirla, Signore.")
+    parla(L.T["spegni"])
     HUD_STATO = "OFFLINE"
-    HUD_TESTO = "Sistemi Offline."
+    HUD_TESTO = L.T["offline_testo"]
     os.system("termux-wake-unlock > /dev/null 2>&1")
     print("\n--- JARVIS SPENTO ---")
 
@@ -1816,7 +1808,7 @@ def main():
         print(".", end="", flush=True)
         try:
             # da riposo si ascolta anche in inglese, per "wake up, daddy's home"
-            frase_udita = ascolta_dinamico(lingue=LINGUE_RIPOSO if RIPOSO.stato() else ("it-IT",))
+            frase_udita = ascolta_dinamico(lingue_stt=L.STT_RIPOSO if RIPOSO.stato() else None)
         except Exception:
             avvia_server_audio()
             continue
@@ -1828,7 +1820,7 @@ def main():
 
         # Con una sveglia o un timer che suona basta dire "stop" o "rimanda": niente wake word
         if SQUILLO["voce"]:
-            intent = comandi.interpreta(frase_udita)
+            intent = L.interpreta(frase_udita)
             if intent and intent["tipo"] in ("stop", "snooze"):
                 risposta = esegui_intent(intent)
                 if risposta:
@@ -1838,7 +1830,7 @@ def main():
         # Riposo: il risveglio vale sempre; in riposo manuale (sei fuori) si ascolta solo quello
         stato_riposo = RIPOSO.stato()
         if stato_riposo:
-            if comandi.e_risveglio(frase_udita):
+            if L.e_risveglio(frase_udita):
                 risveglia()
                 continue
             if stato_riposo == "manuale":
